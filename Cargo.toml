@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/protocol",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+vicemp-protocol = { path = "crates/protocol" }
+vicemp-transport = { path = "crates/transport" }
+vicemp-entities = { path = "crates/entities" }
+vicemp-game-api = { path = "crates/game-api" }
+vicemp-game-api-mock = { path = "crates/game-api-mock" }
+vicemp-vodka-adapter = { path = "crates/vodka-adapter" }
+vicemp-client-core = { path = "crates/client-core" }
+vicemp-server = { path = "apps/server" }
+
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+sha2 = "0.10"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+windows-sys = "0.61"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"

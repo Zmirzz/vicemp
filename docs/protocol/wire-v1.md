@@ -1,0 +1,148 @@
+# ViceMP wire protocol, version 1
+
+Status: **draft, unstable**. Version 1 changes freely until the first tagged release; after that
+any incompatible change bumps `PROTOCOL_VERSION`. Source of truth: `crates/protocol`. If this
+document and the code disagree, the code wins and this document has a bug.
+
+Framing, the `seq`/`ack`/`ack_bits` scheme and the piggy-backed reliable part are adapted from
+ReVIvedMP `crates/revived-proto` (GPL-3.0-or-later) at commit
+`60ea182faa435df8e221008595c40b3746dcb779`. Messages, events and limits are ViceMP's own.
+
+## Transport
+
+- UDP, one message per datagram, at most **1200 bytes** (`MAX_PACKET`) so packets fit the
+  common path MTU without IP fragmentation.
+- All integers little-endian. Floats IEEE-754; **non-finite floats are rejected** on decode.
+- Strings: `u8` byte length + UTF-8; control characters rejected; each field has its own limit.
+- Blobs: `u16` byte length + bytes.
+- A decoder must consume the datagram exactly; trailing bytes are an error.
+- Decoding never panics. Every malformed input is an error and the datagram is dropped.
+
+## Header (20 bytes)
+
+| Offset | Type  | Field      | Notes                                                        |
+|-------:|-------|------------|--------------------------------------------------------------|
+| 0      | u32   | magic      | `b"VMP1"` read little-endian                                 |
+| 4      | u16   | protocol   | `1`                                                          |
+| 6      | u8    | kind       | message kind, table below                                    |
+| 7      | u8    | flags      | bit 0 = reliable part follows; other bits must be 0          |
+| 8      | u32   | session    | 0 before Welcome; afterwards the session id Welcome carried  |
+| 12     | u16   | seq        | sender's packet sequence number (wraps)                      |
+| 14     | u16   | ack        | newest `seq` received from the peer                          |
+| 16     | u32   | ack_bits   | bit *n* set = packet `ack - 1 - n` was received              |
+
+### Reliable part (present when flags bit 0)
+
+```
+u8 count            1..=8 (MAX_RELIABLE_PER_PACKET)
+count × { u16 rseq; blob event (≤ 1024 bytes, MAX_EVENT_LEN) }
+```
+
+Reliable events are delivered **in order, exactly once** per connection. A sender keeps at most
+8 unacknowledged events in flight and resends them on later packets until the packet that
+carried them is acknowledged. The receiver accepts `rseq` within a 32-event window of the next
+expected one and buffers out-of-order events. More than 1024 queued events on one connection is
+a fatal condition (`QueueFull`) and the server disconnects that player.
+
+## Messages
+
+| Kind | Name        | Dir | Body                                                                                   |
+|-----:|-------------|-----|----------------------------------------------------------------------------------------|
+| 1    | Hello       | c→s | `u16×3 client_version`, `str name (≤32)`, `[u8;8] game_build`, `[u8;32] password_proof` |
+| 2    | Challenge   | s→c | `[u8;16] salt`                                                                         |
+| 3    | Welcome     | s→c | `u16 player (≠0)`, `u8 tick_rate (≠0)`, `u64 server_time_us`, `u16 max_players`         |
+| 4    | Refuse      | s→c | `u8 reason`, `str text (≤200)`                                                         |
+| 5    | StateUpdate | c→s | `u64 client_time_us`, `u8 n (≤8)`, `n × { u32 net_id; Transform }`                     |
+| 6    | Snapshot    | s→c | `u64 server_time_us`, `u8 n (≤16)`, `n × { u32 net_id; u16 age_ms; Transform }`        |
+| 7    | Ping        | c→s | `u64 t0` (client clock)                                                                |
+| 8    | Pong        | s→c | `u64 t0` (echoed), `u64 t1` (server clock)                                             |
+| 9    | Events      | any | empty; the packet exists to carry its reliable part                                    |
+| 10   | Bye         | any | `u8 reason` (leave reasons below)                                                      |
+
+### Transform (54 bytes)
+
+```
+f64×3 pos        world metres; |v| ≤ 1e6 each
+f32×4 rot        quaternion x,y,z,w; must be near unit length, renormalised on decode
+f32×3 vel        metres/second; |vel| ≤ 1000
+u16   flags      bit 0 PAUSED, bit 1 DEAD; unknown bits rejected
+```
+
+The coordinate frame is the game's world frame **as reported by the game adapter**. No adapter
+reports positions yet (see `COMPATIBILITY.md`), so the axis convention is not yet verified.
+
+### Refuse reasons
+
+| Value | Meaning            |
+|------:|--------------------|
+| 1     | ProtocolMismatch   |
+| 2     | GameBuildMismatch  |
+| 3     | ClientVersion      |
+| 4     | BadPassword        |
+| 5     | ServerFull         |
+| 6     | NameTaken          |
+| 7     | BadName            |
+
+**The Refuse frame is frozen across protocol versions**: header without a reliable part
+(flags 0), kind 4, `u8 reason`, `u8 len + utf8 text`. A server answers a Hello carrying another
+protocol version with this frame stamped with *its own* version, so an old or new client can
+always print why it was refused (`decode_refuse_any_version`).
+
+## Reliable events
+
+Each event starts with a `u16` type.
+
+| Type | Event         | Body                                                                                       |
+|-----:|---------------|--------------------------------------------------------------------------------------------|
+| 1    | PlayerJoined  | `u16 player (≠0)`, `str name (≤32)`                                                        |
+| 2    | PlayerLeft    | `u16 player (≠0)`, `u8 reason`                                                             |
+| 3    | EntitySpawn   | `u32 net_id (≠0)`, `u8 kind`, `u32 model`, `u16 owner`, `u16 world`, `Transform`           |
+| 4    | EntityDespawn | `u32 net_id (≠0)`                                                                          |
+| 5    | OwnerChanged  | `u32 net_id (≠0)`, `u16 owner`                                                             |
+| 6    | WorldTime     | `u16 minutes_of_day (<1440)`, `u32 ms_per_minute`                                          |
+| 7    | Weather       | `u32 kind` (opaque; meaning belongs to the game adapter)                                   |
+
+- `owner`: 0 = server, otherwise a player id.
+- `kind`: 1 Player (a player's character), 2 Vehicle, 3 Object.
+- `model`: opaque to the network layer; only a game adapter can interpret it.
+- Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
+
+## Join handshake
+
+```
+client                                   server
+  Hello(session 0, proof 0) ─────────────▶ checks, in order:
+                                            1. protocol version   → Refuse ProtocolMismatch (frozen frame)
+                                            2. client major.minor → Refuse ClientVersion
+                                            3. game build         → Refuse GameBuildMismatch
+                                            4. password set, proof missing/wrong
+                                                 → Challenge(salt), or Refuse BadPassword
+                                            5. name rules          → Refuse BadName
+                                            6. name unique         → Refuse NameTaken
+                                            7. free slot           → Refuse ServerFull
+  ◀──────────────────────────────── Welcome(session id in header)
+                                    + reliable: own EntitySpawn, PlayerJoined×N,
+                                      WorldTime, Weather, spawns in interest range
+```
+
+- The client resends Hello every 500 ms until it hears back.
+- A Hello from an address that already has a session gets the same Welcome again (lost Welcome).
+- `game_build` is the first 8 bytes of the BLAKE3 of the **original** title executable; all
+  zero means unknown. The server compares it to `game.required_build` (empty = accept any).
+- `password_proof = SHA-256(password ‖ salt)`. The password never travels, but see
+  `SECURITY.md` for what this does and does not protect.
+- Names (after trimming): 1–32 characters, each a letter or digit (Unicode `is_alphanumeric`),
+  space, or one of `_ - . [ ]`; at most 32 bytes on the wire; unique ignoring ASCII case.
+
+## Steady state
+
+- Every packet from a joined peer carries the session id; packets with the wrong session are
+  dropped.
+- The client sends StateUpdate for entities it owns at the configured state rate and Ping once
+  per second; the server answers Ping with Pong, which feeds the client's clock offset estimate.
+- The server sends Snapshot packets each tick: nearest entities first, at most
+  `max_send_bytes_per_second` per player, split over several packets when needed.
+- Entities enter and leave a player's view through EntitySpawn/EntityDespawn as they cross
+  `interest_radius` (with a per-player cap of `max_visible_entities`).
+- StateUpdate entries for entities the sender does not own are ignored.
+- Silence for `timeout_ms` (default 10 s) ends the session with reason TIMEOUT.
