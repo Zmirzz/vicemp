@@ -55,7 +55,10 @@ Two players on one PC: start the server (`target\release\vicemp-server.exe --con
 then `scripts\vodka-test.cmd -Server 127.0.0.1:7788 -Name alpha` and
 `scripts\vodka-test.cmd -Portable portable2 -Server 127.0.0.1:7788 -Name bravo`. Once a save is
 loaded each copy joins, sends its player's position and shows the other player as a `cs_mandy` ped
-moved at most twice a second (`apps/client/src/session.rs`; progress in each copy's `vicemp.log`). A
+moved at most twice a second and turned to face where they face (`apps/client/src/session.rs`;
+progress in each copy's `vicemp.log`). Hurting the other player's ped hurts that player in their
+own game, within the `[combat]` limits of `server.toml`; the server's time of day and `weather`
+apply to both. A
 `ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
 
 **The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play
@@ -102,5 +105,5 @@ without the launcher, what `vodka.exe config` shows.
 ## Commits and reviews
 
 Small commits, one concern each, with a message that says why. Architectural decisions go in
-ARCHITECTURE.md §1 with their reason. Protocol changes update `docs/protocol/wire-v1.md` in the
+ARCHITECTURE.md §1 with their reason. Protocol changes update `docs/protocol/wire-v2.md` in the
 same commit.

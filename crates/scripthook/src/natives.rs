@@ -86,6 +86,27 @@ pub const SESSION_NATIVES: [&str; 6] = [
     "SET_ENTITY_COORDS",
 ];
 
+/// Natives the session uses when they are bound, each switched off on its own when not. Health,
+/// clock and weather are in ScriptHook VI's default table and were run in game by its trainer
+/// (`docs/TRAINER.md`, "Checked in the running game": `SET_CLOCK_TIME` 08:00 to 09:00,
+/// `SET_ENTITY_HEALTH` and `GET_ENTITY_MAX_HEALTH` 130/130 to 200/200, kill nearby peds "health 150
+/// to 0", weather types each giving their own read-back). The heading pair and
+/// `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS` are added from the full table by
+/// `scripts/build-scripthook.ps1`: `GET_ENTITY_HEADING` was read in game (radians: "3.8 for a forward
+/// vector at 219 degrees", `samples/trainer/trainer.hpp:113`); `SET_ENTITY_HEADING` takes radians in
+/// the code but was not confirmed by read-back (`docs/TRAINER.md`); the event blocker is named by
+/// its code position only and has not run in game.
+pub const SESSION_OPTIONAL_NATIVES: [&str; 8] = [
+    "GET_ENTITY_HEALTH",
+    "GET_ENTITY_MAX_HEALTH",
+    "SET_ENTITY_HEALTH",
+    "GET_ENTITY_HEADING",
+    "SET_ENTITY_HEADING",
+    "SET_CLOCK_TIME",
+    "SET_WEATHER_TYPE",
+    "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS",
+];
+
 /// Native calls, valid only inside a tick callback or script fiber (the host refuses them anywhere
 /// else).
 pub struct Natives<'a> {
@@ -154,6 +175,50 @@ impl<'a> Natives<'a> {
         let xy = (pos[1].to_bits() as u64) << 32 | pos[0].to_bits() as u64;
         let float = |f: f32| f.to_bits() as u64;
         self.call("SET_ENTITY_COORDS", &[e.lo, e.hi, xy, float(pos[2]), 1, 0, 0, 0, float(-1.0)]);
+    }
+
+    /// `GET_ENTITY_HEALTH(entity)`: an int (`natives_vi.hpp`); 0 is dead.
+    pub fn entity_health(&self, e: EntityRef) -> i32 {
+        self.call("GET_ENTITY_HEALTH", &[e.lo, e.hi])[0] as u32 as i32
+    }
+
+    /// `GET_ENTITY_MAX_HEALTH(entity, false)`, as ScriptHook VI's trainer calls it.
+    pub fn entity_max_health(&self, e: EntityRef) -> i32 {
+        self.call("GET_ENTITY_MAX_HEALTH", &[e.lo, e.hi, 0])[0] as u32 as i32
+    }
+
+    /// `SET_ENTITY_HEALTH(entity, health, null, false, false)`: the form ScriptHook VI's trainer
+    /// heals and kills with (`samples/trainer/trainer.hpp`, `player.heal`, `world.killpeds`). Seven
+    /// cells: entity 2, int, the instigator's reference 2 (null), two bools.
+    pub fn set_entity_health(&self, e: EntityRef, health: i32) {
+        self.call("SET_ENTITY_HEALTH", &[e.lo, e.hi, health as i64 as u64, 0, 0, 0, 0]);
+    }
+
+    /// `GET_ENTITY_HEADING(entity)`: radians (see [`SESSION_OPTIONAL_NATIVES`]).
+    pub fn entity_heading(&self, e: EntityRef) -> f32 {
+        f32::from_bits(self.call("GET_ENTITY_HEADING", &[e.lo, e.hi])[0] as u32)
+    }
+
+    /// `SET_ENTITY_HEADING(entity, radians)`. Not confirmed in game by read-back.
+    pub fn set_entity_heading(&self, e: EntityRef, radians: f32) {
+        self.call("SET_ENTITY_HEADING", &[e.lo, e.hi, radians.to_bits() as u64]);
+    }
+
+    /// `SET_CLOCK_TIME(hours, minutes, seconds, false)`, as ScriptHook VI's trainer sets the hour.
+    pub fn set_clock_time(&self, hours: i32, minutes: i32, seconds: i32) {
+        self.call("SET_CLOCK_TIME", &[hours as i64 as u64, minutes as i64 as u64, seconds as i64 as u64, 0]);
+    }
+
+    /// `SET_WEATHER_TYPE(hash, true, true, false, 0.0, false, true)`: the only form that worked in
+    /// game for ScriptHook VI's trainer (`samples/trainer/trainer.hpp`, `SetWeatherNow`).
+    pub fn set_weather_type(&self, hash: u32) {
+        self.call("SET_WEATHER_TYPE", &[hash as u64, 1, 1, 0, 0.0f32.to_bits() as u64, 0, 1]);
+    }
+
+    /// `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, on)`: meant to keep a ped from reacting on its own
+    /// (fleeing, fighting back). Named by code position only; not run in game yet.
+    pub fn set_blocking_of_non_temporary_events(&self, e: EntityRef, on: bool) {
+        self.call("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", &[e.lo, e.hi, on as u64]);
     }
 
     /// `DELETE_PED(&ped)`: deletes the ped if the running script owns it. Call it on an owner tick
@@ -276,5 +341,31 @@ mod tests {
             ),
             "nine cells, the first flag true"
         );
+    }
+
+    #[test]
+    fn session_natives_push_the_cited_cells() {
+        let host = host();
+        // SAFETY: the fake host allows calls anywhere.
+        let n = unsafe { Natives::in_tick(&host) };
+        let e = EntityRef { lo: 5, hi: 6 };
+        REPLY.with(|r| *r.borrow_mut() = [0xFFFF_FFFF_0000_00C8, 0, 0, 0]);
+        assert_eq!(n.entity_health(e), 200, "an int in the low half");
+        REPLY.with(|r| *r.borrow_mut() = [3.8f32.to_bits() as u64, 0, 0, 0]);
+        assert_eq!(n.entity_heading(e), 3.8);
+        n.entity_max_health(e);
+        n.set_entity_health(e, 150);
+        n.set_entity_heading(e, 1.5);
+        n.set_clock_time(9, 30, 0);
+        n.set_weather_type(0x614A_1F91);
+        n.set_blocking_of_non_temporary_events(e, true);
+        let calls = CALLS.with(|c| c.borrow().clone());
+        let tail = &calls[calls.len() - 6..];
+        assert_eq!(tail[0], (engine_hash("GET_ENTITY_MAX_HEALTH"), vec![5, 6, 0]));
+        assert_eq!(tail[1], (engine_hash("SET_ENTITY_HEALTH"), vec![5, 6, 150, 0, 0, 0, 0]), "seven cells, null instigator");
+        assert_eq!(tail[2], (engine_hash("SET_ENTITY_HEADING"), vec![5, 6, 1.5f32.to_bits() as u64]));
+        assert_eq!(tail[3], (engine_hash("SET_CLOCK_TIME"), vec![9, 30, 0, 0]));
+        assert_eq!(tail[4], (engine_hash("SET_WEATHER_TYPE"), vec![0x614A_1F91, 1, 1, 0, 0, 0, 1]));
+        assert_eq!(tail[5], (engine_hash("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS"), vec![5, 6, 1]));
     }
 }

@@ -345,7 +345,7 @@ mod shvi_entry_state {
 /// ScriptHook VI entry points (`shvi.h`: `shvi_plugin_load`, a tick callback).
 #[cfg(windows)]
 mod shvi_entry {
-    use super::session::{self, PedOps, Runner, ToNet};
+    use super::session::{self, Features, PedOps, Runner, ToNet};
     use super::shvi_entry_state::READ_PLAYER;
     use super::spawn::{self, Ref, Stage, World};
     use super::{PLAYER, READ_PLAYER_AFTER_TICKS, READ_PLAYER_EVERY_TICKS, SHVI};
@@ -448,6 +448,24 @@ mod shvi_entry {
     struct FiberPeds<'a> {
         fiber: Fiber<'a>,
         model: u64,
+        features: Features,
+    }
+
+    /// Which of the session's optional natives this build binds.
+    fn session_features(host: &Host) -> Features {
+        let has = |n: &str| host.native_exists(n);
+        Features {
+            health: has("GET_ENTITY_HEALTH") && has("GET_ENTITY_MAX_HEALTH") && has("SET_ENTITY_HEALTH"),
+            heading_read: has("GET_ENTITY_HEADING"),
+            heading_write: has("SET_ENTITY_HEADING"),
+            clock: has("SET_CLOCK_TIME"),
+            weather: has("SET_WEATHER_TYPE"),
+            block_events: has("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS"),
+        }
+    }
+
+    fn eref(e: Ref) -> EntityRef {
+        EntityRef { lo: e.0, hi: e.1 }
     }
 
     impl PedOps for FiberPeds<'_> {
@@ -484,6 +502,42 @@ mod shvi_entry {
             self.fiber.natives().delete_ped(&mut r);
             (r.lo, r.hi)
         }
+        fn features(&self) -> Features {
+            self.features
+        }
+        fn player_heading(&mut self) -> Option<f32> {
+            let n = self.fiber.natives();
+            n.player_ped().map(|me| n.entity_heading(me))
+        }
+        fn player_health(&mut self) -> Option<(i32, i32)> {
+            let n = self.fiber.natives();
+            n.player_ped().map(|me| (n.entity_health(me), n.entity_max_health(me)))
+        }
+        fn set_player_health(&mut self, health: i32) {
+            let n = self.fiber.natives();
+            if let Some(me) = n.player_ped() {
+                n.set_entity_health(me, health);
+            }
+        }
+        fn health(&mut self, e: Ref) -> (i32, i32) {
+            let n = self.fiber.natives();
+            (n.entity_health(eref(e)), n.entity_max_health(eref(e)))
+        }
+        fn set_health(&mut self, e: Ref, health: i32) {
+            self.fiber.natives().set_entity_health(eref(e), health)
+        }
+        fn set_heading(&mut self, e: Ref, radians: f32) {
+            self.fiber.natives().set_entity_heading(eref(e), radians)
+        }
+        fn block_events(&mut self, e: Ref) {
+            self.fiber.natives().set_blocking_of_non_temporary_events(eref(e), true)
+        }
+        fn set_clock(&mut self, hours: i32, minutes: i32) {
+            self.fiber.natives().set_clock_time(hours, minutes, 0)
+        }
+        fn set_weather(&mut self, hash: u32) {
+            self.fiber.natives().set_weather_type(hash)
+        }
     }
 
     /// The session fiber: waits for the plugin thread's link and a loaded world, then polls the
@@ -501,7 +555,9 @@ mod shvi_entry {
             fiber.wait(1000);
         };
         let _ = link.to_net.send(ToNet::Log(format!("session: in the world; joining {} as {}", link.server, link.cfg.name)));
-        let mut runner = Runner::new(link.cfg.clone(), FiberPeds { fiber, model: model_key(spawn::MODEL_NAME) });
+        let features = HOST.get().map(session_features).unwrap_or_default();
+        let _ = link.to_net.send(ToNet::Log(format!("session: optional natives bound: {features:?}")));
+        let mut runner = Runner::new(link.cfg.clone(), FiberPeds { fiber, model: model_key(spawn::MODEL_NAME), features });
         loop {
             if HOST.get().is_none_or(|h| h.is_blocked()) {
                 let _ = link.to_net.send(ToNet::Log("session: ScriptHook VI's online guard latched; leaving".into()));

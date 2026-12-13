@@ -11,7 +11,7 @@ AGENTS.md. Decision: separate workspace, transport ported from ReVIvedMP.
 ## Phase 1: foundation — done (2026-12-13)
 
 - [x] Cargo workspace, GPL-3.0-or-later, attribution
-- [x] Protocol v1 with validation and fuzz-style tests; spec in `docs/protocol/wire-v1.md`
+- [x] Protocol v1 with validation and fuzz-style tests; spec now in `docs/protocol/wire-v2.md`
 - [x] Transport (acks, reliable ordered events, clock sync, interpolation)
 - [x] Entity registry, ownership, orphan migration, interest grid
 - [x] Sans-IO dedicated server with TOML config, rate limits, timeouts, metrics
@@ -60,6 +60,17 @@ multiplayer without an isolated data folder.
    planned first game run. The rest
    of step 5 is planned in RESEARCH.md §10 (fibers and owner ticks for create and delete, the
    recorded `SET_ENTITY_COORDS` hazards, no native-lock recovery under Vodka).
+   **Built, not run (2026-12-13)**: player combat and world sync in the same session. Protocol 2
+   adds health reports, hits and damage (`docs/protocol/wire-v2.md`, events 8-11): a client
+   reports the hits its game sees on another player's ped, the server checks them
+   (`[combat]` in `server.toml`: pvp, range, damage cap, rate) and the victim's client applies
+   the damage to its own player; deaths show in every game and a dead ped is made again when its
+   player lives. Remote peds face where their player faces (`GET_ENTITY_HEADING` /
+   `SET_ENTITY_HEADING`), are kept from fleeing or fighting back on their own
+   (`SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`), and the server's time of day and weather (by name)
+   are applied. Health, clock and weather natives ran in game for ScriptHook VI's trainer; the
+   heading setter and the event blocker did not, so each is used only when bound and the run
+   must show whether they work. Tested with the real server and fake games only.
 
 Acceptance: the plugin loads under Vodka; two real clients on two machines see each other;
 position and rotation sync; disconnecting removes the remote player; a client on another

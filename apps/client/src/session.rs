@@ -6,8 +6,9 @@
 //! shows other players as peds. What each call does, and why, from the in-game records
 //! (COMPATIBILITY.md §5, RESEARCH.md §10):
 //!
-//! - **Local player**: `PLAYER_PED_ID` + `GET_ENTITY_COORDS` (seen in game). Rotation is not sent:
-//!   its units and order are unverified, so the orientation is the identity and velocity is zero.
+//! - **Local player**: `PLAYER_PED_ID` + `GET_ENTITY_COORDS` (seen in game); the heading from
+//!   `GET_ENTITY_HEADING` (radians, seen in game by ScriptHook VI's trainer) as the yaw; health from
+//!   `GET_ENTITY_HEALTH` / `GET_ENTITY_MAX_HEALTH`. Velocity is zero.
 //! - **Create**: `ped_create` with [`crate::spawn::MODEL_NAME`] for every remote player (the protocol's
 //!   32-bit model cannot carry a GTA VI 64-bit model key). "Not ready" is retried by the session; any
 //!   other failure turns creation off for the rest of the run, because ScriptHook VI leaves a failed
@@ -20,13 +21,24 @@
 //!   run created the ped 1.00 m above the point asked for). Positions are lowered by
 //!   [`CENTRE_ABOVE_BASE`] before they are written.
 //! - **Delete**: on an owner tick, `SET_ENTITY_AS_MISSION_ENTITY` then `DELETE_PED` (seen in game).
+//! - **Facing**: `SET_ENTITY_HEADING` (radians in the code; not confirmed in game by read-back), at
+//!   most every [`TURN_EVERY_US`] and only for a turn over [`TURN_MIN`].
+//! - **Health and damage**: `SET_ENTITY_HEALTH(entity, health, null, false, false)`, the form
+//!   ScriptHook VI's trainer heals and kills with in game; damage to the local player is a read and
+//!   a lower write. Each remote ped gets `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, true)` once, so it
+//!   does not run off or fight back on its own when shot (by code position only, not seen in game).
+//! - **Clock and weather**: `SET_CLOCK_TIME(h, m, 0, false)` and `SET_WEATHER_TYPE(hash, true, true,
+//!   false, 0.0, false, true)`, both as the trainer ran them in game.
+//!
+//! Every native past create, move and delete is optional: [`PedOps`] answers `None` or `false` when
+//! it is not bound in the running build, and the matching capability is then left out.
 
 use std::collections::BTreeMap;
 
 use vicemp_game_api::{
     Capability, CapabilitySet, GameApi, GameError, GameHandle, GameResult, LocalPlayer, Readiness, RemotePlayerSpec,
 };
-use vicemp_protocol::TransformState;
+use vicemp_protocol::{TransformState, Vitals};
 
 use crate::spawn::Ref;
 
@@ -38,6 +50,21 @@ pub const CENTRE_ABOVE_BASE: f32 = 1.0;
 pub const OWNER_TICK_TRIES: u32 = 600;
 /// A move this small is not written (metres): a ped standing still is left alone.
 pub const MOVE_MIN: f32 = 0.05;
+/// Minimum time between two heading writes for the same ped.
+pub const TURN_EVERY_US: u64 = 250_000;
+/// A turn this small is not written (radians).
+pub const TURN_MIN: f32 = 0.1;
+
+/// Which optional natives are bound (see the module docs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Features {
+    pub health: bool,
+    pub heading_read: bool,
+    pub heading_write: bool,
+    pub clock: bool,
+    pub weather: bool,
+    pub block_events: bool,
+}
 
 /// The ScriptHook VI calls the adapter makes, all in the session's script fiber.
 pub trait PedOps {
@@ -53,12 +80,27 @@ pub trait PedOps {
     fn exists(&mut self, e: Ref) -> bool;
     fn set_mission_entity(&mut self, e: Ref);
     fn delete_ped(&mut self, e: Ref) -> Ref;
+    fn features(&self) -> Features;
+    /// The local player's heading, radians.
+    fn player_heading(&mut self) -> Option<f32>;
+    /// The local player's `(health, max)`.
+    fn player_health(&mut self) -> Option<(i32, i32)>;
+    fn set_player_health(&mut self, health: i32);
+    /// A ped's `(health, max)`.
+    fn health(&mut self, e: Ref) -> (i32, i32);
+    fn set_health(&mut self, e: Ref, health: i32);
+    fn set_heading(&mut self, e: Ref, radians: f32);
+    fn block_events(&mut self, e: Ref);
+    fn set_clock(&mut self, hours: i32, minutes: i32);
+    fn set_weather(&mut self, hash: u32);
 }
 
 struct Ped {
     r: Ref,
     last_move_us: Option<u64>,
     last_base: [f32; 3],
+    last_turn_us: Option<u64>,
+    last_heading: f32,
 }
 
 /// Counters for the log.
@@ -67,6 +109,7 @@ pub struct Counts {
     pub created: u32,
     pub create_failed: u32,
     pub moves: u32,
+    pub turns: u32,
     pub deleted: u32,
     pub delete_failed: u32,
 }
@@ -119,14 +162,37 @@ fn finite(p: [f32; 3]) -> bool {
     p.iter().all(|v| v.is_finite() && v.abs() < 100_000.0)
 }
 
+/// The game's `(health, max)` as protocol vitals; `None` for values the protocol cannot carry.
+fn vitals((health, max): (i32, i32)) -> Option<Vitals> {
+    let max = u16::try_from(max).ok().filter(|m| *m > 0 && *m <= vicemp_protocol::MAX_HEALTH)?;
+    Some(Vitals { health: health.clamp(0, max as i32) as u16, max })
+}
+
+/// The smallest angle between two headings, radians.
+fn turn(a: f32, b: f32) -> f32 {
+    let d = (a - b).rem_euclid(std::f32::consts::TAU);
+    d.min(std::f32::consts::TAU - d)
+}
+
 impl<P: PedOps> GameApi for ShviGame<P> {
     fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::of(&[
+        let f = self.ops.features();
+        let mut caps = vec![
             Capability::ReadLocalPlayer,
             Capability::CreateRemotePlayer,
             Capability::WriteTransform,
             Capability::DestroyEntity,
-        ])
+        ];
+        if f.health {
+            caps.extend([Capability::ReadHealth, Capability::WriteHealth, Capability::DamageLocalPlayer]);
+        }
+        if f.clock {
+            caps.push(Capability::SetWorldTime);
+        }
+        if f.weather {
+            caps.push(Capability::SetWeather);
+        }
+        CapabilitySet::of(&caps)
     }
 
     fn readiness(&self) -> Readiness {
@@ -150,11 +216,24 @@ impl<P: PedOps> GameApi for ShviGame<P> {
         if !finite(base) {
             return Err(GameError::Failed("position is not finite".into()));
         }
-        match self.ops.ped_create(base, 0.0) {
+        let heading = spec.transform.yaw();
+        match self.ops.ped_create(base, heading) {
             Ok(r) if r != (0, 0) => {
                 let h = self.next;
                 self.next += 1;
-                self.peds.insert(h, Ped { r, last_move_us: Some(self.now_us), last_base: base });
+                self.peds.insert(
+                    h,
+                    Ped {
+                        r,
+                        last_move_us: Some(self.now_us),
+                        last_base: base,
+                        last_turn_us: Some(self.now_us),
+                        last_heading: heading,
+                    },
+                );
+                if self.ops.features().block_events {
+                    self.ops.block_events(r);
+                }
                 self.counts.created += 1;
                 self.log.push(format!(
                     "remote player ped created at ({:.1}, {:.1}, {:.1}), reference {:016X}:{:016X}",
@@ -210,24 +289,94 @@ impl<P: PedOps> GameApi for ShviGame<P> {
 
     fn write_transform(&mut self, handle: GameHandle, t: &TransformState) -> GameResult<()> {
         let now = self.now_us;
+        let turns = self.ops.features().heading_write;
         let Some(p) = self.peds.get_mut(&handle.0) else { return Err(GameError::InvalidHandle) };
-        if p.last_move_us.is_some_and(|at| now.saturating_sub(at) < MOVE_EVERY_US) {
-            return Ok(());
-        }
         let base = base_of(t);
         if !finite(base) {
             return Err(GameError::Failed("position is not finite".into()));
         }
+        let move_due = p.last_move_us.is_none_or(|at| now.saturating_sub(at) >= MOVE_EVERY_US);
         let d =
             ((base[0] - p.last_base[0]).powi(2) + (base[1] - p.last_base[1]).powi(2) + (base[2] - p.last_base[2]).powi(2)).sqrt();
-        if d < MOVE_MIN {
+        let heading = t.yaw();
+        let turn_due = turns
+            && heading.is_finite()
+            && p.last_turn_us.is_none_or(|at| now.saturating_sub(at) >= TURN_EVERY_US)
+            && turn(heading, p.last_heading) >= TURN_MIN;
+        let moving = move_due && d >= MOVE_MIN;
+        if !moving && !turn_due {
             return Ok(());
         }
         let r = p.r;
-        p.last_move_us = Some(now);
-        p.last_base = base;
-        self.ops.set_coords(r, base);
-        self.counts.moves += 1;
+        if !self.ops.exists(r) {
+            // Gone from the game (cleaned up after death, or deleted by something else).
+            self.peds.remove(&handle.0);
+            self.log.push("a remote player ped was gone; it will be made again".into());
+            return Err(GameError::InvalidHandle);
+        }
+        let p = self.peds.get_mut(&handle.0).expect("present");
+        if moving {
+            p.last_move_us = Some(now);
+            p.last_base = base;
+            self.ops.set_coords(r, base);
+            self.counts.moves += 1;
+        }
+        if turn_due {
+            let p = self.peds.get_mut(&handle.0).expect("present");
+            p.last_turn_us = Some(now);
+            p.last_heading = heading;
+            self.ops.set_heading(r, heading);
+            self.counts.turns += 1;
+        }
+        Ok(())
+    }
+
+    fn entity_vitals(&mut self, handle: GameHandle) -> GameResult<Vitals> {
+        if !self.ops.features().health {
+            return Err(GameError::Unsupported(Capability::ReadHealth));
+        }
+        let r = self.peds.get(&handle.0).ok_or(GameError::InvalidHandle)?.r;
+        vitals(self.ops.health(r)).ok_or(GameError::NotReady)
+    }
+
+    fn set_entity_health(&mut self, handle: GameHandle, health: u16) -> GameResult<Vitals> {
+        if !self.ops.features().health {
+            return Err(GameError::Unsupported(Capability::WriteHealth));
+        }
+        let r = self.peds.get(&handle.0).ok_or(GameError::InvalidHandle)?.r;
+        self.ops.set_health(r, health as i32);
+        vitals(self.ops.health(r)).ok_or(GameError::NotReady)
+    }
+
+    fn damage_local_player(&mut self, amount: u16) -> GameResult<()> {
+        if !self.ops.features().health {
+            return Err(GameError::Unsupported(Capability::DamageLocalPlayer));
+        }
+        if self.ops.blocked() {
+            return Err(GameError::NotReady);
+        }
+        let (health, _) = self.ops.player_health().ok_or(GameError::NotReady)?;
+        if health <= 0 {
+            return Ok(()); // already dead
+        }
+        self.ops.set_player_health((health - amount as i32).max(0));
+        Ok(())
+    }
+
+    fn set_world_time(&mut self, minutes: u16) -> GameResult<()> {
+        if !self.ops.features().clock {
+            return Err(GameError::Unsupported(Capability::SetWorldTime));
+        }
+        let m = minutes % (24 * 60);
+        self.ops.set_clock((m / 60) as i32, (m % 60) as i32);
+        Ok(())
+    }
+
+    fn set_weather(&mut self, kind: u32) -> GameResult<()> {
+        if !self.ops.features().weather {
+            return Err(GameError::Unsupported(Capability::SetWeather));
+        }
+        self.ops.set_weather(kind);
         Ok(())
     }
 }
@@ -240,11 +389,18 @@ impl<P: PedOps> ShviGame<P> {
         if self.ops.blocked() {
             return Err(GameError::NotReady);
         }
+        let f = self.ops.features();
         match self.ops.player_pos() {
-            Some(p) if finite(p) => Ok(LocalPlayer {
-                transform: TransformState { pos: [p[0] as f64, p[1] as f64, p[2] as f64], ..TransformState::default() },
-                model: 0,
-            }),
+            Some(p) if finite(p) => {
+                let pos = [p[0] as f64, p[1] as f64, p[2] as f64];
+                let heading = if f.heading_read { self.ops.player_heading().filter(|h| h.is_finite()) } else { None };
+                let transform = match heading {
+                    Some(h) => TransformState::with_yaw(pos, h, [0.0; 3]),
+                    None => TransformState { pos, ..TransformState::default() },
+                };
+                let vitals = if f.health { self.ops.player_health().and_then(vitals) } else { None };
+                Ok(LocalPlayer { transform, model: 0, vitals })
+            }
             _ => Err(GameError::NotReady),
         }
     }
@@ -274,6 +430,21 @@ impl<P: PedOps> GameApi for WithLocal<'_, P> {
     }
     fn write_transform(&mut self, handle: GameHandle, t: &TransformState) -> GameResult<()> {
         self.game.write_transform(handle, t)
+    }
+    fn entity_vitals(&mut self, handle: GameHandle) -> GameResult<Vitals> {
+        self.game.entity_vitals(handle)
+    }
+    fn set_entity_health(&mut self, handle: GameHandle, health: u16) -> GameResult<Vitals> {
+        self.game.set_entity_health(handle, health)
+    }
+    fn damage_local_player(&mut self, amount: u16) -> GameResult<()> {
+        self.game.damage_local_player(amount)
+    }
+    fn set_world_time(&mut self, minutes: u16) -> GameResult<()> {
+        self.game.set_world_time(minutes)
+    }
+    fn set_weather(&mut self, kind: u32) -> GameResult<()> {
+        self.game.set_weather(kind)
     }
 }
 
@@ -390,16 +561,23 @@ impl<P: PedOps> Runner<P> {
         if self.last_status.elapsed() >= STATUS_EVERY {
             self.last_status = Instant::now();
             let c = self.game.counts;
+            let k = self.session.combat;
             let _ = out.send(ToNet::Log(format!(
-                "session: {:?}; rtt {} ms; remote peds {} (created {}, create failed {}, moves {}, deleted {}, delete failed {})",
+                "session: {:?}; rtt {} ms; remote peds {} (created {}, create failed {}, moves {}, turns {}, deleted {}, \
+                 delete failed {}); hits sent {}, damage taken {}, health reports {}, peds remade {}",
                 self.session.phase(),
                 self.session.rtt_us().map_or("-".to_string(), |r| format!("{:.0}", r as f64 / 1000.0)),
                 self.game.peds(),
                 c.created,
                 c.create_failed,
                 c.moves,
+                c.turns,
                 c.deleted,
-                c.delete_failed
+                c.delete_failed,
+                k.hits_sent,
+                k.damage_taken,
+                k.vitals_sent,
+                k.recreated
             )));
         }
     }
@@ -428,6 +606,12 @@ mod tests {
         owner_every: u32,
         ticks: u32,
         pos: Option<[f32; 3]>,
+        features: Features,
+        heading: Option<f32>,
+        me: (i32, i32),
+        peds_health: std::collections::HashMap<Ref, (i32, i32)>,
+        clock: Option<(i32, i32)>,
+        weather: Option<u32>,
     }
 
     impl PedOps for Fake {
@@ -469,6 +653,124 @@ mod tests {
             self.alive.retain(|x| *x != e);
             (0, 0)
         }
+        fn features(&self) -> Features {
+            self.features
+        }
+        fn player_heading(&mut self) -> Option<f32> {
+            self.heading
+        }
+        fn player_health(&mut self) -> Option<(i32, i32)> {
+            Some(self.me)
+        }
+        fn set_player_health(&mut self, health: i32) {
+            self.me.0 = health;
+        }
+        fn health(&mut self, e: Ref) -> (i32, i32) {
+            *self.peds_health.entry(e).or_insert((150, 150))
+        }
+        fn set_health(&mut self, e: Ref, health: i32) {
+            let h = self.peds_health.entry(e).or_insert((150, 150));
+            h.0 = health.min(h.1);
+        }
+        fn set_heading(&mut self, _: Ref, radians: f32) {
+            self.calls.push(format!("turn {radians:.2}"));
+        }
+        fn block_events(&mut self, _: Ref) {
+            self.calls.push("block events".into());
+        }
+        fn set_clock(&mut self, hours: i32, minutes: i32) {
+            self.clock = Some((hours, minutes));
+        }
+        fn set_weather(&mut self, hash: u32) {
+            self.weather = Some(hash);
+        }
+    }
+
+    const ALL: Features =
+        Features { health: true, heading_read: true, heading_write: true, clock: true, weather: true, block_events: true };
+
+    fn facing(x: f64, yaw: f32) -> TransformState {
+        TransformState::with_yaw([x, 0.0, 5.0], yaw, [0.0; 3])
+    }
+
+    #[test]
+    fn turns_without_moving_and_at_most_four_times_a_second() {
+        let mut g = ShviGame::new(Fake { owner_every: 1, features: ALL, ..Fake::default() });
+        g.set_now(0);
+        let h = g.create_remote_player(&RemotePlayerSpec { model: 0, transform: facing(0.0, 1.0), name: String::new() }).unwrap();
+        assert_eq!(g.ops.calls, ["create [0.0, 0.0, 4.0]", "block events"]);
+        g.set_now(100_000);
+        g.write_transform(h, &facing(0.0, 2.0)).unwrap();
+        assert_eq!(g.counts.turns, 0, "too soon");
+        g.set_now(300_000);
+        g.write_transform(h, &facing(0.0, 2.0)).unwrap();
+        g.set_now(600_000);
+        g.write_transform(h, &facing(0.0, 2.05)).unwrap();
+        assert_eq!(g.counts.turns, 1, "a 0.05 rad turn is not written");
+        assert_eq!(g.counts.moves, 0, "standing still");
+        assert_eq!(g.ops.calls.last().unwrap(), "turn 2.00");
+        // Without the setter there are no turns.
+        let mut g = ShviGame::new(Fake { owner_every: 1, ..Fake::default() });
+        let h = g.create_remote_player(&RemotePlayerSpec { model: 0, transform: facing(0.0, 1.0), name: String::new() }).unwrap();
+        g.set_now(1_000_000);
+        g.write_transform(h, &facing(0.0, 3.0)).unwrap();
+        assert_eq!(g.counts.turns, 0);
+        assert!(!g.ops.calls.iter().any(|c| c == "block events"), "not bound, not called");
+    }
+
+    #[test]
+    fn a_ped_the_game_removed_is_reported_gone() {
+        let mut g = ShviGame::new(Fake { owner_every: 1, ..Fake::default() });
+        let h = g.create_remote_player(&spec(0.0)).unwrap();
+        g.ops.alive.clear();
+        g.set_now(1_000_000);
+        assert_eq!(g.write_transform(h, &at(5.0, 0.0, 5.0)), Err(GameError::InvalidHandle));
+        assert_eq!(g.peds(), 0);
+        assert_eq!(g.counts.moves, 0);
+    }
+
+    #[test]
+    fn health_damage_clock_and_weather() {
+        let mut g = ShviGame::new(Fake { owner_every: 1, features: ALL, me: (200, 200), heading: Some(3.8), ..Fake::default() });
+        g.ops.pos = Some([1.0, 2.0, 3.0]);
+        let me = g.read_local().unwrap();
+        assert_eq!(me.vitals, Some(Vitals { health: 200, max: 200 }));
+        assert!((me.transform.yaw() - (3.8 - std::f32::consts::TAU)).abs() < 1e-5, "the heading as yaw");
+        g.damage_local_player(30).unwrap();
+        assert_eq!(g.ops.me.0, 170);
+        g.damage_local_player(500).unwrap();
+        assert_eq!(g.ops.me.0, 0, "never below 0");
+        g.damage_local_player(5).unwrap();
+        assert_eq!(g.ops.me.0, 0);
+
+        let h = g.create_remote_player(&spec(0.0)).unwrap();
+        assert_eq!(g.entity_vitals(h), Ok(Vitals { health: 150, max: 150 }));
+        assert_eq!(g.set_entity_health(h, 400), Ok(Vitals { health: 150, max: 150 }), "the game's clamp is read back");
+        assert_eq!(g.set_entity_health(h, 0), Ok(Vitals { health: 0, max: 150 }));
+
+        g.set_world_time(9 * 60 + 30).unwrap();
+        assert_eq!(g.ops.clock, Some((9, 30)));
+        g.set_weather(0x614A_1F91).unwrap();
+        assert_eq!(g.ops.weather, Some(0x614A_1F91));
+        assert!(g.capabilities().has(Capability::DamageLocalPlayer));
+
+        // None of it without the natives.
+        let mut g = ShviGame::new(Fake { me: (200, 200), ..Fake::default() });
+        g.ops.pos = Some([1.0, 2.0, 3.0]);
+        assert_eq!(g.read_local().unwrap().vitals, None);
+        assert_eq!(g.damage_local_player(30), Err(GameError::Unsupported(Capability::DamageLocalPlayer)));
+        assert_eq!(g.set_world_time(0), Err(GameError::Unsupported(Capability::SetWorldTime)));
+        assert!(!g.capabilities().has(Capability::ReadHealth));
+    }
+
+    #[test]
+    fn odd_game_health_values_are_not_sent() {
+        assert_eq!(vitals((-5, 200)), Some(Vitals { health: 0, max: 200 }));
+        assert_eq!(vitals((250, 200)), Some(Vitals { health: 200, max: 200 }));
+        assert_eq!(vitals((10, 0)), None);
+        assert_eq!(vitals((10, -1)), None);
+        assert_eq!(vitals((10, 100_000)), None);
+        assert!((turn(0.1, std::f32::consts::TAU - 0.1) - 0.2).abs() < 1e-5, "turns wrap");
     }
 
     fn at(x: f64, y: f64, z: f64) -> TransformState {
@@ -551,17 +853,24 @@ mod tests {
             .map(|(name, pos)| {
                 let mut cfg = ClientConfig::new(name);
                 cfg.game_build = vicemp_protocol::parse_build_id("b99f876b74d4a77f").unwrap();
-                Runner::new(cfg, Fake { owner_every: 1, pos: Some(pos), ..Fake::default() })
+                Runner::new(cfg, Fake { owner_every: 1, pos: Some(pos), features: ALL, me: (200, 200), ..Fake::default() })
             })
             .collect();
         let channels: Vec<_> = (0..2).map(|_| std::sync::mpsc::channel::<ToNet>()).collect();
         let mut inboxes: Vec<Vec<Vec<u8>>> = vec![Vec::new(), Vec::new()];
         let start = Instant::now();
         let mut logs: Vec<String> = Vec::new();
+        let mut hurt = false;
         while start.elapsed() < Duration::from_millis(3000) {
             let now = start.elapsed().as_micros() as u64;
             if start.elapsed() > Duration::from_millis(1500) {
                 runners[1].game.ops.pos = Some([25.0, 0.0, 5.0]); // bravo walks 5 m
+            }
+            if !hurt && start.elapsed() > Duration::from_millis(2000) {
+                // Alice's game shows bravo's ped losing 30 of its 150.
+                hurt = true;
+                let ped = runners[0].game.ops.alive[0];
+                runners[0].game.ops.peds_health.get_mut(&ped).unwrap().0 -= 30;
             }
             for i in 0..2 {
                 let mut inbox = std::mem::take(&mut inboxes[i]).into_iter();
@@ -595,6 +904,10 @@ mod tests {
         assert!(a.ops.calls.iter().any(|c| c.starts_with("move [2")), "alpha moves bravo: {:?}", a.ops.calls);
         assert!(a.ops.calls.last().unwrap().starts_with("move [25.0"), "and ends where bravo stands: {:?}", a.ops.calls);
         assert_eq!(b.counts.moves, 0, "alpha stood still, so bravo never moved its ped");
+        // 30 of the ped's 150 is 40 of bravo's 200.
+        assert_eq!(b.ops.me.0, 160, "bravo took alice's hit: {logs:?}");
+        assert_eq!(a.ops.peds_health.values().next().unwrap().0, 120, "alice's copy shows bravo's report");
+        assert_eq!(server.metrics.hits_forwarded, 1);
     }
 
     #[test]
