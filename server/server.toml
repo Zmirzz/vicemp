@@ -58,6 +58,14 @@ enabled = true
 lines_per_second = 1.0
 burst = 5
 
+[query]
+# Server browsers can ask for the name, version, player count and names without joining
+# (`vicemp-server --query host:port` does it from a shell). Answers are never bigger than the
+# question, and at most per_second are sent from everyone together.
+enabled = true
+per_second = 50
+player_names = true
+
 [spawn]
 # Positions joining players are moved to, in turn, as [x, y, z]. Empty: wherever their game has
 # them. Example: points = [[-1200.0, 300.0, 18.0], [-1210.0, 300.0, 18.0]]

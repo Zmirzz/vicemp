@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use vicemp_entities::{Change, InterestGrid, Registry};
 use vicemp_protocol::{
     EntityKind, Event, MAX_CHAT, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner,
-    PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, SnapshotEntry, TransformState, Vitals, WorldId, leave_reason,
-    password_proof, peek_protocol,
+    PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, ServerInfo, SnapshotEntry, TransformState, Vitals, WorldId,
+    decode_query_any_version, leave_reason, password_proof, peek_protocol,
 };
 use vicemp_scripting::{Action, PlayerView, ScriptHost};
 use vicemp_transport::{Connection, TokenBucket};
@@ -32,6 +32,9 @@ pub const VERSION: [u16; 3] = [0, 3, 0];
 pub const WORLD_TIME_EVERY_US: u64 = 30_000_000;
 /// Orphaned entities are offered to nearby players this often.
 pub const MIGRATE_EVERY_US: u64 = 1_000_000;
+/// Snapshot priority: an entity this far away gains half as much priority per tick as one at
+/// the player's feet (metres). See `send_snapshots`.
+const PRIORITY_HALF_AT_M: f64 = 50.0;
 /// Most addresses holding a Challenge at once; the oldest is forgotten past this.
 const MAX_PENDING: usize = 256;
 
@@ -49,6 +52,9 @@ struct Player {
     world: WorldId,
     /// Entities this player has been sent an EntitySpawn for (besides its own).
     visible: BTreeSet<NetId>,
+    /// Snapshot priority of each visible entity: grows every tick, faster when near, and drops to
+    /// 0 when the entity is sent, so far entities wait longer but never forever.
+    priority: HashMap<NetId, f64>,
     /// Dropped at the end of the current call (reliable queue overflow).
     kick: bool,
     /// Its character's health as it last reported it.
@@ -100,6 +106,21 @@ pub struct Metrics {
     pub hits_rejected: u64,
     pub deaths: u64,
     pub chat_lines: u64,
+    pub queries: u64,
+}
+
+/// Table sizes from [`Server::sizes`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sizes {
+    pub players: usize,
+    pub addresses: usize,
+    /// Addresses holding a password Challenge.
+    pub pending: usize,
+    pub entities: usize,
+    /// Entity spawns sent, summed over players.
+    pub visible: usize,
+    /// Snapshot priorities kept, summed over players.
+    pub priorities: usize,
 }
 
 /// Why the server turned down a reported hit (logged at debug level, counted in metrics).
@@ -135,6 +156,7 @@ pub struct Server {
     by_addr: HashMap<SocketAddr, PlayerId>,
     pending: HashMap<SocketAddr, Pending>,
     hellos: TokenBucket,
+    queries: TokenBucket,
     registry: Registry,
     hasher: RandomState,
     nonce: u64,
@@ -160,7 +182,9 @@ impl Server {
         cfg.validate()?;
         let cfg_weather = cfg.weather()?;
         let hellos = TokenBucket::new(cfg.network.max_hellos_per_second as f64, cfg.network.max_hellos_per_second as f64);
+        let queries = TokenBucket::new(cfg.query.per_second as f64, cfg.query.per_second as f64);
         Ok(Self {
+            queries,
             required_build: cfg.required_build(),
             clock_minutes: cfg.start_minutes()?,
             registry: Registry::new(cfg.world.max_entities),
@@ -198,6 +222,18 @@ impl Server {
 
     pub fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    /// How many items each of the server's tables holds, to catch leaks in long runs.
+    pub fn sizes(&self) -> Sizes {
+        Sizes {
+            players: self.players.len(),
+            addresses: self.by_addr.len(),
+            pending: self.pending.len(),
+            entities: self.registry.len(),
+            visible: self.players.values().map(|p| p.visible.len()).sum(),
+            priorities: self.players.values().map(|p| p.priority.len()).sum(),
+        }
     }
 
     fn random_u64(&mut self) -> u64 {
@@ -260,6 +296,11 @@ impl Server {
             self.metrics.malformed += 1;
             return out;
         }
+        if let Some(token) = decode_query_any_version(bytes) {
+            self.query(from, token, now_us, &mut out);
+            self.count_out(&out);
+            return out;
+        }
         if let Some(&id) = self.by_addr.get(&from) {
             let p = self.players.get_mut(&id).expect("indexed");
             if !p.packets.try_take(now_us, 1.0) {
@@ -292,6 +333,34 @@ impl Server {
         self.flush_kicks(now_us, &mut out);
         self.count_out(&out);
         out
+    }
+
+    /// Answers a server-browser Query with [`ServerInfo`], cut to fit [`vicemp_protocol::QUERY_LEN`]
+    /// so the answer is never bigger than the question.
+    fn query(&mut self, from: SocketAddr, token: u32, now_us: u64, out: &mut Out) {
+        if !self.cfg.query.enabled {
+            return;
+        }
+        if !self.queries.try_take(now_us, 1.0) {
+            self.metrics.rate_limited += 1;
+            return;
+        }
+        self.metrics.queries += 1;
+        let info = ServerInfo {
+            token,
+            version: VERSION,
+            password: !self.cfg.server.password.is_empty(),
+            players: self.players.len() as u16,
+            max_players: self.cfg.server.max_players,
+            required_build: self.required_build.unwrap_or_default(),
+            name: self.cfg.server.name.clone(),
+            names: if self.cfg.query.player_names { self.players.values().map(|p| p.name.clone()).collect() } else { vec![] },
+        }
+        .fit();
+        if let Ok(b) = Packet::new(Message::Info(info)).encode() {
+            debug_assert!(b.len() <= vicemp_protocol::QUERY_LEN);
+            out.push((from, b));
+        }
     }
 
     fn count_out(&mut self, out: &Out) {
@@ -399,6 +468,7 @@ impl Server {
             entity,
             world: WorldId(0),
             visible: BTreeSet::new(),
+            priority: HashMap::new(),
             kick: false,
             vitals: None,
             hits: TokenBucket::new(self.cfg.combat.max_hits_per_second as f64, self.cfg.combat.max_hits_per_second as f64),
@@ -1116,10 +1186,17 @@ impl Server {
         for p in self.players.values_mut() {
             let Some(me) = registry.get(p.entity) else { continue };
             let mut ents: Vec<&vicemp_entities::Entity> = p.visible.iter().filter_map(|id| registry.get(*id)).collect();
-            // Nearest first, so the bandwidth budget favours what the player is close to.
-            ents.sort_by(|a, b| dist2(&a.state.pos, &me.state.pos).total_cmp(&dist2(&b.state.pos, &me.state.pos)));
+            p.priority.retain(|id, _| p.visible.contains(id));
+            for e in &ents {
+                let near = 1.0 / (1.0 + dist2(&e.state.pos, &me.state.pos).sqrt() / PRIORITY_HALF_AT_M);
+                *p.priority.entry(e.id).or_insert(0.0) += near;
+            }
+            // Highest priority first, so the bandwidth budget favours what is near and what has
+            // waited longest; ties go to the lower id, so the order is stable.
+            let prio = |e: &vicemp_entities::Entity| p.priority.get(&e.id).copied().unwrap_or(0.0);
+            ents.sort_by(|a, b| prio(b).total_cmp(&prio(a)).then(a.id.0.cmp(&b.id.0)));
             for chunk in ents.chunks(MAX_SNAPSHOT_ENTRIES) {
-                let entries = chunk
+                let entries: Vec<SnapshotEntry> = chunk
                     .iter()
                     .map(|e| SnapshotEntry {
                         id: e.id,
@@ -1133,6 +1210,9 @@ impl Server {
                     break;
                 }
                 out.push((p.addr, bytes));
+                for e in chunk {
+                    p.priority.insert(e.id, 0.0);
+                }
             }
         }
     }

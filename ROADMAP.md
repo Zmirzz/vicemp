@@ -107,6 +107,16 @@ Encryption and authenticated sessions (Noise or similar); plausibility checks ov
 snapshot priority accumulation so far entities do not starve; delta compression; server query
 protocol; Ctrl+C handling; long-run soak tests.
 
+- [x] Server query (wire Query/Info, frozen across versions, no amplification, rate-limited;
+      `vicemp-server --query host:port`)
+- [x] Ctrl+C / SIGTERM: the same clean shutdown as `quit` (Bye to players, store and bans saved)
+- [x] Snapshot priority accumulation: far entities get through a short budget
+- [x] Simulated soak: players joining, quitting and crashing with chat and a script on a lossy
+      network leave no server state behind
+- [ ] Plausibility over time
+- [ ] Delta compression
+- [ ] Encryption and authenticated sessions
+
 ## Later, only when the above holds
 
 Optional master server (direct connect stays first-class), vehicles and more entity kinds as

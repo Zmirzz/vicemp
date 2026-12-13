@@ -14,6 +14,25 @@ pub struct Config {
     pub resources: ResourcesSection,
     pub chat: ChatSection,
     pub spawn: SpawnSection,
+    pub query: QuerySection,
+}
+
+/// Answers to server-browser queries (wire spec, Query and Info): name, player count and names,
+/// without joining.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct QuerySection {
+    pub enabled: bool,
+    /// Queries answered per second from all addresses together; the rest are dropped.
+    pub per_second: u32,
+    /// Include joined players' names in the answer.
+    pub player_names: bool,
+}
+
+impl Default for QuerySection {
+    fn default() -> Self {
+        Self { enabled: true, per_second: 50, player_names: true }
+    }
 }
 
 /// Player chat. Lines starting with `/` are commands for resources and are always taken.
@@ -180,6 +199,13 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        let name = &self.server.name;
+        if name.trim().is_empty() || name.len() > vicemp_protocol::MAX_SERVER_NAME || name.chars().any(char::is_control) {
+            return Err(format!("server.name must be 1..={} bytes with no control characters", vicemp_protocol::MAX_SERVER_NAME));
+        }
+        if self.query.per_second == 0 {
+            return Err("query.per_second must be positive (set query.enabled = false to turn queries off)".into());
+        }
         if !(1..=1000).contains(&self.server.max_players) {
             return Err("server.max_players must be 1..=1000".into());
         }

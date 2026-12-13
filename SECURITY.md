@@ -32,12 +32,12 @@ use (`save_isolation`, RESEARCH.md §3.4).
 | Parsing | Size cap 1200 bytes; exact-length decode; never panics (fuzz-style tests); non-finite floats, control characters, unknown kinds/flags/events rejected | `crates/protocol` |
 | Values | Coordinates ≤ 1e6, speed ≤ 1000 m/s, quaternion renormalised, unknown flag bits rejected, ids ≠ 0 | `crates/protocol/src/types.rs` |
 | Authority | Only an entity's owner may update it; clients cannot create, destroy or reassign entities | `apps/server`, `crates/entities` |
-| Rate limits | Per-player packet token bucket; global Hello bucket; pending password challenges capped at 256; per-player chat bucket (`[chat]`) | `apps/server` |
+| Rate limits | Per-player packet token bucket; global Hello bucket; global Query bucket (`[query]`); pending password challenges capped at 256; per-player chat bucket (`[chat]`) | `apps/server` |
 | Chat | Lines ≤ 150 bytes from players, ≤ 200 from the server, no control characters; the client also drops `~` (game HUD markup) before drawing; never forwarded as sent (server decides) | `crates/protocol`, `apps/server`, `apps/client/src/chat.rs` |
 | Scripts | Separate sandboxed Luau states with memory and time caps; actions that change players or the world need a permission from `resource.toml`; emitted events carry plain data only and are capped per call; stored values bounded in size and count | `crates/scripting` |
 | Memory | Reliable send queue capped (overflow disconnects); receive window and reorder buffer bounded; entity count capped | `crates/transport`, `crates/entities` |
 | Sessions | Random non-zero session id per join; packets with the wrong session dropped | `apps/server` |
-| Bandwidth | Per-player send budget per second | `apps/server` |
+| Bandwidth | Per-player send budget per second, shared by snapshot priority so no entity in view starves | `apps/server` |
 | Client | Logs and ignores malformed server data; refuses unknown game builds | `crates/client-core`, `crates/vodka-adapter` |
 
 ## Known weaknesses (accepted for now, tracked in ROADMAP)
@@ -53,7 +53,11 @@ use (`save_isolation`, RESEARCH.md §3.4).
 - **Amplification**: a Hello is at least 67 bytes. Challenge (36 bytes) is smaller; a Refuse
   carries readable text and can be up to ~1.5× the Hello (e.g. the build-mismatch text); Welcome
   and its join events are sent only after every check passes. Hellos are globally rate-limited,
-  which bounds the reflected traffic, but a spoofed-source flood still gets replies.
+  which bounds the reflected traffic, but a spoofed-source flood still gets replies. A Query must
+  be 512 bytes and its Info answer is cut to fit 512, so queries amplify nothing; they are
+  rate-limited separately (`[query]`).
+- **Queries reveal player names** to anyone who asks. Set `query.player_names = false` to keep
+  them private, or `query.enabled = false` to answer nothing.
 - **Plausibility over time** (teleports, impossible speeds between updates) is not checked; only
   each value is. Owners can move their own entities anywhere within bounds.
 - **Name impersonation**: names are unique only ignoring ASCII case, and Unicode look-alikes are

@@ -1,4 +1,5 @@
 //! `vicemp-server [--config server.toml]`: the headless dedicated server.
+//! `vicemp-server --query host:port`: ask a running server for its name and players, then exit.
 //!
 //! Needs no game files, GPU or display. One UDP socket, one thread for the simulation and scripts,
 //! one reading console commands. Logs go to stderr (`RUST_LOG=debug` for more).
@@ -6,6 +7,8 @@
 use std::io::BufRead;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -31,12 +34,25 @@ fn load_config() -> Result<(Config, PathBuf), String> {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--config" | "-c" => path = Some(args.next().ok_or("--config needs a path")?),
+            "--query" | "-q" => {
+                let addr = args.next().ok_or("--query needs host:port")?;
+                std::process::exit(match query(&addr) {
+                    Ok(text) => {
+                        println!("{text}");
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("{addr}: {e}");
+                        1
+                    }
+                });
+            }
             "--version" | "-V" => {
                 println!("vicemp-server {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
             "--help" | "-h" => {
-                println!("usage: vicemp-server [--config server.toml]");
+                println!("usage: vicemp-server [--config server.toml]\n       vicemp-server --query host:port");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other:?} (try --help)")),
@@ -55,6 +71,47 @@ fn load_config() -> Result<(Config, PathBuf), String> {
         }
         Err(e) => Err(format!("{path}: {e}")),
     }
+}
+
+/// Sends one Query (three tries, a second apart) and describes the Info that comes back.
+fn query(addr: &str) -> Result<String, String> {
+    use std::net::ToSocketAddrs;
+    use vicemp_protocol::{Message, Packet, decode_info_any_version, format_build_id};
+    let to = addr.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address")?;
+    let bind = if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let socket = UdpSocket::bind(bind).map_err(|e| e.to_string())?;
+    socket.set_read_timeout(Some(Duration::from_secs(1))).map_err(|e| e.to_string())?;
+    let token = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
+    let bytes = Packet::new(Message::Query { token }).encode().map_err(|e| e.to_string())?;
+    let mut buf = [0u8; 2048];
+    for _ in 0..3 {
+        socket.send_to(&bytes, to).map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            let Ok((n, from)) = socket.recv_from(&mut buf) else { break };
+            let Some((proto, info)) = (from == to).then(|| decode_info_any_version(&buf[..n])).flatten() else { continue };
+            if info.token != token {
+                continue;
+            }
+            let [a, b, c] = info.version;
+            let mut text = format!(
+                "{}\n  ViceMP {a}.{b}.{c}, protocol {proto}\n  players {}/{}{}\n  game build {}",
+                info.name,
+                info.players,
+                info.max_players,
+                if info.password { ", password" } else { "" },
+                if info.required_build == [0; 8] { "any".into() } else { format_build_id(&info.required_build) },
+            );
+            for n in &info.names {
+                text.push_str(&format!("\n  - {n}"));
+            }
+            if (info.names.len() as u16) < info.players && !info.names.is_empty() {
+                text.push_str(&format!("\n  ({} more)", info.players - info.names.len() as u16));
+            }
+            return Ok(text);
+        }
+    }
+    Err("no answer (server down, queries off, or a firewall in the way)".into())
 }
 
 /// Starts the resources `[resources]` lists. One that fails to start is logged and skipped.
@@ -121,8 +178,25 @@ fn console() -> Result<Receiver<String>, String> {
     Ok(rx)
 }
 
+/// Ctrl+C (and SIGTERM on Linux) asks for the same clean shutdown as `quit`: players get Bye, the
+/// script store and ban list are saved. A second one ends the process at once.
+fn stop_signal() -> Result<Arc<AtomicBool>, String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    ctrlc::set_handler(move || {
+        if flag.swap(true, Ordering::SeqCst) {
+            eprintln!("stopping now");
+            std::process::exit(130);
+        }
+        eprintln!("stopping (press Ctrl+C again to stop at once)");
+    })
+    .map_err(|e| format!("stop signal: {e}"))?;
+    Ok(stop)
+}
+
 fn run() -> Result<(), String> {
     let (cfg, base) = load_config()?;
+    let stop = stop_signal()?;
     let socket = UdpSocket::bind(cfg.server.bind).map_err(|e| format!("bind {}: {e}", cfg.server.bind))?;
     let tick = Duration::from_secs(1) / cfg.server.tick_rate as u32;
     tracing::info!(
@@ -150,6 +224,9 @@ fn run() -> Result<(), String> {
     let mut last_metrics = Instant::now();
     let mut buf = [0u8; 2048];
     'run: loop {
+        if stop.load(Ordering::SeqCst) {
+            break 'run;
+        }
         // A closed console (no stdin) ends the loop like an empty one; the server runs on.
         while let Ok(line) = console.try_recv() {
             match line.trim() {
@@ -201,12 +278,16 @@ fn run() -> Result<(), String> {
                 hits_rejected = m.hits_rejected,
                 deaths = m.deaths,
                 chat = m.chat_lines,
+                queries = m.queries,
                 "metrics"
             );
         }
     }
     tracing::info!("shutting down");
     send_all(&socket, server.shutdown());
+    if server.take_bans_changed() {
+        save_bans(&bans_path, server.bans());
+    }
     Ok(())
 }
 

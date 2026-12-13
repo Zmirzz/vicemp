@@ -18,6 +18,11 @@ pub const MAX_RELIABLE_PER_PACKET: usize = 8;
 pub const MAX_SNAPSHOT_ENTRIES: usize = 16;
 /// Most entity states in one StateUpdate.
 pub const MAX_STATE_ENTRIES: usize = 8;
+/// Exact size of a Query datagram. The body is padded with zeros to it, and a server's Info
+/// reply is never larger, so a forged source address gains an attacker no amplification.
+pub const QUERY_LEN: usize = 512;
+/// Longest server name in Info, bytes.
+pub const MAX_SERVER_NAME: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Header {
@@ -64,6 +69,83 @@ impl RefuseReason {
     }
 }
 
+/// What a server tells anyone who asks (Info, kind 12), without joining.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct ServerInfo {
+    /// The Query's token, echoed so the asker can match the reply.
+    pub token: u32,
+    /// The server's ViceMP version (major, minor, patch).
+    pub version: [u16; 3],
+    /// A password is needed to join.
+    pub password: bool,
+    pub players: u16,
+    pub max_players: u16,
+    /// The game build joining needs (first 8 bytes of BLAKE3); all zero: any.
+    pub required_build: [u8; 8],
+    /// At most [`MAX_SERVER_NAME`] bytes.
+    pub name: String,
+    /// Names of joined players; as many as fit in [`QUERY_LEN`], so possibly fewer than `players`.
+    pub names: Vec<String>,
+}
+
+impl ServerInfo {
+    /// Bytes the whole Info datagram takes with `names` as they are.
+    pub fn wire_len(&self) -> usize {
+        HEADER_LEN
+            + 4
+            + 6
+            + 1
+            + 2
+            + 2
+            + 8
+            + 1
+            + self.name.len().min(MAX_SERVER_NAME)
+            + 1
+            + self.names.iter().map(|n| 1 + n.len().min(MAX_NAME)).sum::<usize>()
+    }
+
+    /// Drops player names from the end until the datagram fits in [`QUERY_LEN`].
+    pub fn fit(mut self) -> Self {
+        self.names.truncate(255);
+        while self.wire_len() > QUERY_LEN {
+            self.names.pop();
+        }
+        self
+    }
+
+    fn encode(&self, w: &mut Writer) {
+        w.u32(self.token);
+        self.version.iter().for_each(|v| w.u16(*v));
+        w.u8(self.password as u8);
+        w.u16(self.players);
+        w.u16(self.max_players);
+        w.bytes(&self.required_build);
+        w.str(&self.name, MAX_SERVER_NAME);
+        w.u8(self.names.len().min(255) as u8);
+        for n in self.names.iter().take(255) {
+            w.str(n, MAX_NAME);
+        }
+    }
+
+    fn decode(r: &mut Reader) -> Result<Self> {
+        let token = r.u32()?;
+        let version = [r.u16()?, r.u16()?, r.u16()?];
+        let password = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::BadValue("info flags")),
+        };
+        let (players, max_players, required_build) = (r.u16()?, r.u16()?, r.array()?);
+        let name = r.str(MAX_SERVER_NAME)?;
+        let n = r.u8()? as usize;
+        let mut names = Vec::with_capacity(n);
+        for _ in 0..n {
+            names.push(r.str(MAX_NAME)?);
+        }
+        Ok(Self { token, version, password, players, max_players, required_build, name, names })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SnapshotEntry {
     pub id: NetId,
@@ -102,6 +184,10 @@ pub enum Message {
     Events,
     /// Either way: leaving.
     Bye { reason: u8 },
+    /// Anyone→s, no session: ask for [`ServerInfo`]. Padded to [`QUERY_LEN`] with zeros.
+    Query { token: u32 },
+    /// s→anyone: the answer to a Query.
+    Info(ServerInfo),
 }
 
 const K_HELLO: u8 = 1;
@@ -114,6 +200,10 @@ const K_PING: u8 = 7;
 const K_PONG: u8 = 8;
 const K_EVENTS: u8 = 9;
 const K_BYE: u8 = 10;
+const K_QUERY: u8 = 11;
+const K_INFO: u8 = 12;
+/// Zero bytes after a Query's token.
+const QUERY_PAD: usize = QUERY_LEN - HEADER_LEN - 4;
 
 impl Message {
     fn kind(&self) -> u8 {
@@ -128,6 +218,8 @@ impl Message {
             Message::Pong { .. } => K_PONG,
             Message::Events => K_EVENTS,
             Message::Bye { .. } => K_BYE,
+            Message::Query { .. } => K_QUERY,
+            Message::Info(_) => K_INFO,
         }
     }
 
@@ -180,6 +272,11 @@ impl Message {
             }
             Message::Events => {}
             Message::Bye { reason } => w.u8(*reason),
+            Message::Query { token } => {
+                w.u32(*token);
+                w.bytes(&[0; QUERY_PAD]);
+            }
+            Message::Info(info) => info.encode(w),
         }
         Ok(())
     }
@@ -233,6 +330,14 @@ impl Message {
             K_PONG => Message::Pong { t0: r.u64()?, t1: r.u64()? },
             K_EVENTS => Message::Events,
             K_BYE => Message::Bye { reason: r.u8()? },
+            K_QUERY => {
+                let token = r.u32()?;
+                if r.take(QUERY_PAD)?.iter().any(|b| *b != 0) {
+                    return Err(Error::BadValue("query padding"));
+                }
+                Message::Query { token }
+            }
+            K_INFO => Message::Info(ServerInfo::decode(r)?),
             k => return Err(Error::UnknownKind(k)),
         })
     }
@@ -351,6 +456,43 @@ pub fn decode_refuse_any_version(buf: &[u8]) -> Option<(u16, u8, String)> {
     Some((proto, reason, text))
 }
 
+/// Reads a Query from **any** protocol version and returns its token. Query and Info frames are
+/// frozen like Refuse (header without a reliable part, kinds 11 and 12, the bodies in the wire
+/// spec), so a server browser can list servers on every version. The datagram must be exactly
+/// [`QUERY_LEN`] bytes.
+pub fn decode_query_any_version(buf: &[u8]) -> Option<u32> {
+    if buf.len() != QUERY_LEN {
+        return None;
+    }
+    let mut r = Reader::new(buf);
+    if r.u32().ok()? != MAGIC {
+        return None;
+    }
+    r.u16().ok()?;
+    if r.u8().ok()? != K_QUERY || r.u8().ok()? != 0 {
+        return None;
+    }
+    r.take(12).ok()?;
+    let token = r.u32().ok()?;
+    r.take(QUERY_PAD).ok()?.iter().all(|b| *b == 0).then_some(token)
+}
+
+/// Reads an Info from **any** protocol version: the server's protocol version and its info.
+pub fn decode_info_any_version(buf: &[u8]) -> Option<(u16, ServerInfo)> {
+    let mut r = Reader::new(buf);
+    if r.u32().ok()? != MAGIC {
+        return None;
+    }
+    let proto = r.u16().ok()?;
+    if r.u8().ok()? != K_INFO || r.u8().ok()? != 0 {
+        return None;
+    }
+    r.take(12).ok()?;
+    let info = ServerInfo::decode(&mut r).ok()?;
+    r.finish().ok()?;
+    Some((proto, info))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,7 +514,49 @@ mod tests {
             Message::Pong { t0: 1, t1: 2 },
             Message::Events,
             Message::Bye { reason: 1 },
+            Message::Query { token: 0xDEAD_BEEF },
+            Message::Info(ServerInfo {
+                token: 7,
+                version: [0, 3, 0],
+                password: true,
+                players: 40,
+                max_players: 64,
+                required_build: [9; 8],
+                name: "Vice".into(),
+                names: vec!["a".into(), "bb".into()],
+            }),
         ]
+    }
+
+    #[test]
+    fn query_is_fixed_size_and_info_never_larger() {
+        let q = Packet::new(Message::Query { token: 5 }).encode().unwrap();
+        assert_eq!(q.len(), QUERY_LEN);
+        assert_eq!(decode_query_any_version(&q), Some(5));
+        let mut other = q.clone();
+        other[4] = 42; // another protocol version still asks the same way
+        assert_eq!(decode_query_any_version(&other), Some(5));
+        let mut dirty = q.clone();
+        dirty[QUERY_LEN - 1] = 1;
+        assert_eq!(decode_query_any_version(&dirty), None);
+        assert!(Packet::decode(&dirty).is_err());
+        assert_eq!(decode_query_any_version(&q[..QUERY_LEN - 1]), None);
+
+        let info = ServerInfo {
+            name: "n".repeat(200),
+            names: (0..300).map(|i| format!("{i:0>32}")).collect(),
+            players: 300,
+            ..Default::default()
+        }
+        .fit();
+        let bytes = Packet::new(Message::Info(info.clone())).encode().unwrap();
+        assert!(bytes.len() <= QUERY_LEN, "{}", bytes.len());
+        assert_eq!(bytes.len(), info.wire_len());
+        let (proto, back) = decode_info_any_version(&bytes).unwrap();
+        assert_eq!(proto, PROTOCOL_VERSION);
+        assert_eq!(back.name.len(), MAX_SERVER_NAME);
+        assert_eq!(back.names, info.names);
+        assert!(!back.names.is_empty() && back.names.len() < 300);
     }
 
     #[test]

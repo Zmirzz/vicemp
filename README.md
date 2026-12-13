@@ -16,6 +16,7 @@ services, and ships no game files. You need your own legally obtained copy of th
 
 ```sh
 cargo run --release -p vicemp-server -- --config server/server.toml
+cargo run --release -p vicemp-server -- --query 127.0.0.1:7788   # name, version, players
 cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f
 ```
 

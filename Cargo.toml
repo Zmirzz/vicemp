@@ -41,6 +41,7 @@ sha2 = "0.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 windows-sys = "0.61"
+ctrlc = { version = "3", features = ["termination"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

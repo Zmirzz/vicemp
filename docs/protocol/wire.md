@@ -58,6 +58,8 @@ a fatal condition (`QueueFull`) and the server disconnects that player.
 | 8    | Pong        | s→c | `u64 t0` (echoed), `u64 t1` (server clock)                                             |
 | 9    | Events      | any | empty; the packet exists to carry its reliable part                                    |
 | 10   | Bye         | any | `u8 reason` (leave reasons below)                                                      |
+| 11   | Query       | any→s | `u32 token`, then zero bytes so the datagram is exactly 512 bytes (`QUERY_LEN`)      |
+| 12   | Info        | s→any | `u32 token`, `u16×3 version`, `u8 password (0/1)`, `u16 players`, `u16 max_players`, `[u8;8] required_build` (zero: any), `str name (≤64)`, `u8 n`, `n × str player (≤32)` |
 
 ### Transform (54 bytes)
 
@@ -91,6 +93,22 @@ reports positions yet (see `COMPATIBILITY.md`), so the axis convention is not ye
 (flags 0), kind 4, `u8 reason`, `u8 len + utf8 text`. A server answers a Hello carrying another
 protocol version with this frame stamped with *its own* version, so an old or new client can
 always print why it was refused (`decode_refuse_any_version`).
+
+### Server queries
+
+A server browser (or `vicemp-server --query host:port`) learns a server's name, version, player
+count and player names without joining: it sends a **Query** with a token of its choice and no
+session, and the server answers with an **Info** echoing the token. Like Refuse, **both frames
+are frozen across protocol versions** (header without a reliable part, kinds 11 and 12, the
+bodies above), and a server answers a Query of any version stamped with its own version
+(`decode_query_any_version`, `decode_info_any_version`), so one browser can list every server.
+
+- A Query is exactly 512 bytes, its padding all zero; any other length or padding is ignored.
+- An Info is never longer than 512 bytes: the server leaves out player names from the end until
+  it fits (`players` still counts everyone). A forged source address therefore gets no
+  amplification.
+- The server answers at most `query.per_second` Queries a second from everyone together, may
+  leave names out (`query.player_names = false`) or not answer at all (`query.enabled = false`).
 
 ## Reliable events
 
@@ -141,7 +159,8 @@ script holds it back. Strings carry no control characters (`str` rule above).
 - `model`: opaque to the network layer; only a game adapter can interpret it.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
-Version history: 3 added events 12–15 (server teleport and health, chat) and refuse reasons 8–9; 2 added events 8–11
+Version history: 3 added events 12–15 (server teleport and health, chat), refuse reasons 8–9 and
+the Query and Info messages (kinds 11–12); 2 added events 8–11
 (health and damage) and the action flags; 1 was the first. This file was `wire-v2.md` before
 version 3.
 
@@ -181,8 +200,11 @@ client                                   server
   dropped.
 - The client sends StateUpdate for entities it owns at the configured state rate and Ping once
   per second; the server answers Ping with Pong, which feeds the client's clock offset estimate.
-- The server sends Snapshot packets each tick: nearest entities first, at most
-  `max_send_bytes_per_second` per player, split over several packets when needed.
+- The server sends Snapshot packets each tick, at most `max_send_bytes_per_second` per player,
+  split over several packets when needed. Each entity a player sees gains priority every tick,
+  more the nearer it is (half as much at 50 m), and drops to zero when it is sent; the highest
+  go first. Near entities update most often, and far ones still get through when the budget is
+  short.
 - Entities enter and leave a player's view through EntitySpawn/EntityDespawn as they cross
   `interest_radius` (with a per-player cap of `max_visible_entities`).
 - StateUpdate entries for entities the sender does not own are ignored.
