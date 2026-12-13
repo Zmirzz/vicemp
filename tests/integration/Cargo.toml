@@ -1,0 +1,18 @@
+[package]
+name = "vicemp-integration-tests"
+description = "In-process simulated network: the real server and real client sessions over lossy links"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vicemp-protocol.workspace = true
+vicemp-client-core.workspace = true
+vicemp-game-api.workspace = true
+vicemp-game-api-mock.workspace = true
+vicemp-server.workspace = true
+
+[lints]
+workspace = true

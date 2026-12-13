@@ -10,6 +10,8 @@ members = [
     "crates/client-core",
     "apps/server",
     "apps/client",
+    "tools/bot",
+    "tests/integration",
 ]
 
 [workspace.package]

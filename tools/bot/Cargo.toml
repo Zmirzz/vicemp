@@ -1,0 +1,16 @@
+[package]
+name = "vicemp-bot"
+description = "Simulated ViceMP client: joins a server over UDP and walks a path, using the mock GameApi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vicemp-protocol.workspace = true
+vicemp-client-core.workspace = true
+vicemp-game-api-mock.workspace = true
+
+[lints]
+workspace = true
