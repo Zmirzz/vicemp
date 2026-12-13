@@ -18,11 +18,12 @@ internet can send datagrams to a server. So:
 3. **No contact with official services.** ViceMP never talks to Rockstar or Xbox services, and
    Vodka keeps the title offline (RESEARCH.md §3.3).
 
-## The player's own saves
+## Players' existing setups
 
-Testing must never affect them. Test runs use a separate Vodka data folder
-(`scripts/vodka-test.cmd`), and the plugin refuses multiplayer unless that folder is in use
-(`save_isolation`, RESEARCH.md §3.4).
+ViceMP must never affect a player's singleplayer saves, settings, cache, mods or launcher
+settings (ARCHITECTURE.md D9). It is portable: test runs keep everything under `portable\`
+(`scripts/vodka-test.cmd`), and the plugin refuses multiplayer unless that data folder is in
+use (`save_isolation`, RESEARCH.md §3.4).
 
 ## What is enforced today
 

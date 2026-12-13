@@ -1,29 +1,30 @@
 @echo off
-rem Runs Vodka for ViceMP testing with its own data folder, so test runs never read or write
-rem your normal game saves or Vodka settings.
+rem Runs Vodka for ViceMP testing from ViceMP's own portable folder, so test runs never read or
+rem write anyone's existing Vodka setup: saves, settings, cache, mods folder, launcher settings.
 rem
 rem   scripts\vodka-test.cmd [the arguments you normally give vodka.exe, passed through unchanged]
 rem
-rem vodka.exe, the game folder and the cache folder come from the Vodka launcher's settings
-rem (%APPDATA%\app.skuza.vodka\launcher-config.json: larpExe, gameDir, cacheDir) unless
-rem VODKA_EXE, LARP_GAME_DIR or LARP_CACHE_DIR are already set. The launcher's dataDir, which
-rem holds your saves, is never used. The cache holds only derived data (shaders, the mapped
-rem image), so sharing it just avoids rebuilding it.
+rem Everything Vodka writes goes under <ViceMP>\portable\ (VICEMP_PORTABLE overrides it):
+rem   data\   saves and Vodka settings of the test profile (LARP_DATA_DIR)
+rem   cache\  shader and image cache (LARP_CACHE_DIR); the first run rebuilds it, which is slow
+rem   mods\   vicemp.dll and vicemp.log (LARP_MODS_DIR)
+rem These three are always set here, even if your environment sets them for normal play.
+rem
+rem Only to find vodka.exe and the game, the Vodka launcher's settings are READ (never written):
+rem %APPDATA%\app.skuza.vodka\launcher-config.json, larpExe and gameDir, unless VODKA_EXE or
+rem LARP_GAME_DIR are set. Its dataDir and cacheDir are never used.
 rem
 rem Vodka keeps saves in <data folder>\<title id>\saves and takes the data folder from
-rem LARP_DATA_DIR when it is set (Vodka crates/larp-core/src/config.rs). This script sets it to
-rem %LOCALAPPDATA%\vicemp\test-data, loads vicemp.dll from %LOCALAPPDATA%\vicemp\test-mods
-rem (LARP_MODS_DIR) instead of Vodka's own mods folder, and changes nothing else.
-rem The test profile starts with no saves and default Vodka settings.
+rem LARP_DATA_DIR when it is set (Vodka crates/larp-core/src/config.rs). The test profile starts
+rem with no saves and default Vodka settings.
 setlocal
 
 set "LAUNCHER_CFG=%APPDATA%\app.skuza.vodka\launcher-config.json"
 if exist "%LAUNCHER_CFG%" (
-  for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -Command "$p=(Get-Content -Raw -LiteralPath $env:LAUNCHER_CFG | ConvertFrom-Json).paths; 'CFG_EXE='+$p.larpExe; 'CFG_GAME='+$p.gameDir; 'CFG_CACHE='+$p.cacheDir"`) do set "%%A=%%B"
+  for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -Command "$p=(Get-Content -Raw -LiteralPath $env:LAUNCHER_CFG | ConvertFrom-Json).paths; 'CFG_EXE='+$p.larpExe; 'CFG_GAME='+$p.gameDir"`) do set "%%A=%%B"
 )
 if not defined VODKA_EXE if defined CFG_EXE set "VODKA_EXE=%CFG_EXE%"
 if not defined LARP_GAME_DIR if defined CFG_GAME set "LARP_GAME_DIR=%CFG_GAME%"
-if not defined LARP_CACHE_DIR if defined CFG_CACHE set "LARP_CACHE_DIR=%CFG_CACHE%"
 
 if not defined VODKA_EXE (
   echo usage: set VODKA_EXE=C:\path\to\vodka.exe
@@ -43,14 +44,18 @@ if not defined LARP_GAME_DIR (
   echo set LARP_GAME_DIR to your game folder first ^(the Vodka launcher's "gameDir" setting^).
   exit /b 2
 )
-if "%LOCALAPPDATA%"=="" (
-  echo LOCALAPPDATA is not set; refusing to guess a test folder.
-  exit /b 2
+if not defined VICEMP_PORTABLE set "VICEMP_PORTABLE=%~dp0..\portable"
+for %%F in ("%VICEMP_PORTABLE%") do set "VICEMP_PORTABLE=%%~fF"
+rem Never inside the Vodka launcher's own folder (the player's saves, settings and cache).
+call set "VICEMP_REST=%%VICEMP_PORTABLE:%APPDATA%\app.skuza.vodka=%%"
+if /i not "%VICEMP_REST%"=="%VICEMP_PORTABLE%" (
+  echo Refusing: %VICEMP_PORTABLE% is inside the Vodka launcher's folder.
+  exit /b 1
 )
 
 rem vicemp.dll in Vodka's own mods folder would also load in normal play.
 if exist "%VODKA_DIR%mods\vicemp.dll" (
-  echo Found vicemp.dll in "%VODKA_DIR%mods". Remove it: ViceMP tests load it from the test folder only.
+  echo Found vicemp.dll in "%VODKA_DIR%mods". Remove it: ViceMP loads it from its portable mods folder only.
   exit /b 1
 )
 
@@ -60,20 +65,20 @@ if not exist "%DLL%" (
   exit /b 1
 )
 
-set "LARP_DATA_DIR=%LOCALAPPDATA%\vicemp\test-data"
-set "LARP_MODS_DIR=%LOCALAPPDATA%\vicemp\test-mods"
-if not exist "%LARP_DATA_DIR%" mkdir "%LARP_DATA_DIR%" || exit /b 1
-if not exist "%LARP_MODS_DIR%" mkdir "%LARP_MODS_DIR%" || exit /b 1
+set "LARP_DATA_DIR=%VICEMP_PORTABLE%\data"
+set "LARP_CACHE_DIR=%VICEMP_PORTABLE%\cache"
+set "LARP_MODS_DIR=%VICEMP_PORTABLE%\mods"
+for %%D in ("%LARP_DATA_DIR%" "%LARP_CACHE_DIR%" "%LARP_MODS_DIR%") do if not exist "%%~D" mkdir "%%~D" || exit /b 1
 rem The plugin starts multiplayer only in a data folder carrying this marker.
 if not exist "%LARP_DATA_DIR%\vicemp-test-data.txt" (
   > "%LARP_DATA_DIR%\vicemp-test-data.txt" echo ViceMP test data folder. Saves here are test saves, not your own.
 )
 copy /y "%DLL%" "%LARP_MODS_DIR%\vicemp.dll" >nul || exit /b 1
 
-echo Test data folder: %LARP_DATA_DIR%
-echo Test mods folder: %LARP_MODS_DIR%
-echo Game folder:      %LARP_GAME_DIR%
-if defined LARP_CACHE_DIR echo Cache folder:     %LARP_CACHE_DIR%
+echo Portable data:  %LARP_DATA_DIR%
+echo Portable cache: %LARP_CACHE_DIR%
+echo Portable mods:  %LARP_MODS_DIR%
+echo Game folder:    %LARP_GAME_DIR%
 echo Paths Vodka will use:
 "%VODKA%" config
 

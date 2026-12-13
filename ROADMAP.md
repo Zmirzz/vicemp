@@ -57,5 +57,6 @@ protocol; Ctrl+C handling; long-run soak tests.
 ## Later, only when the above holds
 
 Optional master server (direct connect stays first-class), vehicles and more entity kinds as
-capabilities are verified, launcher (Tauri). Not planned: gameplay systems in the platform
+capabilities are verified, launcher (Tauri). The launcher is portable like the rest of ViceMP:
+its own settings beside it, never editing the Vodka launcher's settings or folders (D9). Not planned: gameplay systems in the platform
 itself (roleplay, economy, jobs, inventory, progression), official-service integration.

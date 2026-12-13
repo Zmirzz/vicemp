@@ -16,25 +16,32 @@ cargo run --release -p vicemp-server -- --config server/server.toml
 cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f
 ```
 
-The client plugin (`apps/client`, `vicemp.dll`) builds on Windows only. **Never put it in
-Vodka's own `mods\` folder and never test with your normal data folder.** Run it through the
-launcher, which gives the game a separate data folder, so test runs cannot read or write your
-own saves or Vodka settings:
+The client plugin (`apps/client`, `vicemp.dll`) builds on Windows only. **ViceMP is portable
+and never touches your existing Vodka setup** (ARCHITECTURE.md D9): never put it in Vodka's
+own `mods\` folder and never test with your normal data folder. Run it through the test
+launcher, which keeps everything Vodka writes under `<ViceMP>\portable\`:
 
 ```bat
 cargo build --release -p vicemp-client
 scripts\vodka-test.cmd [the arguments you normally give vodka.exe]
 ```
 
-`vodka.exe`, the game folder and the cache folder are read from the Vodka launcher's settings
-(`%APPDATA%\app.skuza.vodka\launcher-config.json`: `larpExe`, `gameDir`, `cacheDir`); set
-`VODKA_EXE`, `LARP_GAME_DIR` or `LARP_CACHE_DIR` to override them. The launcher's `dataDir`,
-which holds your saves, is never used. The shared cache holds only derived data.
+`vodka.exe` and the game folder are read (never written) from the Vodka launcher's settings
+(`%APPDATA%\app.skuza.vodka\launcher-config.json`: `larpExe`, `gameDir`); set `VODKA_EXE` or
+`LARP_GAME_DIR` to override them. The launcher's `dataDir` and `cacheDir` are never used.
 
-It sets `LARP_DATA_DIR` to `%LOCALAPPDATA%\vicemp\test-data` (saves and settings of the test
-profile, which starts with no save) and `LARP_MODS_DIR` to `%LOCALAPPDATA%\vicemp\test-mods`
-(where it copies `vicemp.dll` and where `vicemp.log` appears). It refuses to run if `vicemp.dll`
-is in Vodka's own `mods\` folder. Before a run it prints `vodka.exe config`, so you can check
+It always sets, overriding your environment:
+
+| Variable | Folder | Holds |
+|----------|--------|-------|
+| `LARP_DATA_DIR` | `portable\data` | saves and Vodka settings of the test profile (starts with no save) |
+| `LARP_CACHE_DIR` | `portable\cache` | shader and image cache; the first run rebuilds it, which is slow |
+| `LARP_MODS_DIR` | `portable\mods` | `vicemp.dll` (copied there) and `vicemp.log` |
+
+`VICEMP_PORTABLE` moves the portable folder; it is refused inside the Vodka launcher's folder.
+To skip the slow first run you may copy your own Vodka cache into `portable\cache` yourself
+(it holds only data Vodka can rebuild); the script never does it for you. It refuses to run if
+`vicemp.dll` is in Vodka's own `mods\` folder. Before a run it prints `vodka.exe config`, so you can check
 the data folder is the test one. The plugin itself keeps multiplayer off unless `LARP_DATA_DIR`
 holds the marker file the launcher creates (`apps/client/src/lib.rs`, `save_isolation`).
 

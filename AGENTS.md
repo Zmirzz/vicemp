@@ -19,9 +19,12 @@ Read this before changing anything. CONTRIBUTING.md applies too; where they diff
 7. **Do not add proprietary material**: game files, extracted data, SDK binaries, keys.
 8. **Do not let `vicemp-game-api-mock` reach `apps/client`.**
 9. **Do not block the game thread.** Use `GameThreadQueue`.
-10. **Never risk the player's saves.** Game runs go through `scripts/vodka-test.cmd`; never
-    weaken `save_isolation` in `apps/client` or start a session without it, and never write to
-    a save folder or instruct a user to test with their normal data folder.
+10. **Never touch a player's existing setup** (ARCHITECTURE.md D9). ViceMP is portable: its
+    settings, saves, cache and mods live under its own `portable\` folder. Never write to a
+    player's Vodka data folder (saves, `settings.ini`), cache, `mods\` folder or Vodka launcher
+    settings (`%APPDATA%\app.skuza.vodka`); read them at most. Game runs go through
+    `scripts/vodka-test.cmd`; never weaken `save_isolation` in `apps/client` or start a session
+    without it, and never tell a user to test with their normal setup.
 
 ## Where things are
 

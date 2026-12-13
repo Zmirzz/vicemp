@@ -42,7 +42,7 @@ Toolchain: stable Rust ≥ 1.85 (edition 2024).
 |------|------|-----|--------|
 | 2026-12-13 | Workspace tests | `cargo test --workspace` on Windows 11 | all pass |
 | 2026-12-13 | Two clients over real UDP | release server on 127.0.0.1:7788, `vicemp-bot --count 2 --seconds 12` (mock game) | both joined, each saw the other, both left with reason QUIT |
-| 2026-12-13 | Test launcher isolates saves | `scripts/vodka-test.cmd` with a stand-in `vodka.exe` that prints its arguments and environment | `LARP_DATA_DIR`/`LARP_MODS_DIR` set to the test folders, marker written, arguments passed unchanged, refuses when `vicemp.dll` is in Vodka's `mods\`. Not yet run with the real Vodka |
+| 2026-12-13 | Test launcher isolates saves | `scripts/vodka-test.cmd` with a stand-in `vodka.exe` that prints its arguments and environment | `LARP_DATA_DIR`/`LARP_CACHE_DIR`/`LARP_MODS_DIR` set to `portable\` (overriding the environment), launcher settings read only for `vodka.exe` and the game, marker written, arguments passed unchanged, refuses when `vicemp.dll` is in Vodka's `mods\`. Not yet run with the real Vodka |
 | — | Plugin under Vodka | Phase 2 | not done |
 | — | Two real game clients | Phase 2 | not done |
 

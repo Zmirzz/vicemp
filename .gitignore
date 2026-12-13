@@ -3,3 +3,4 @@
 *.log
 *.pdb
 /server/data/
+/portable/

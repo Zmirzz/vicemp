@@ -88,8 +88,13 @@ Not used: any leaked source, game files, SDK binaries or keys.
   per update (`crates/larp-hle/src/modules/xgamesave.rs`).
 - **[fact]** `<data>` is `LARP_DATA_DIR` when set; otherwise `data\` beside `vodka.exe` if that
   folder exists, else `%LOCALAPPDATA%\larp\data` (`crates/larp-core/src/config.rs`).
-- **Consequence**: setting `LARP_DATA_DIR` to another folder gives a run its own saves and
-  settings without touching the player's. ViceMP tests always run that way
+- **[fact]** The Vodka launcher (`vodka-launcher.exe`) keeps its own settings in
+  `%APPDATA%\app.skuza.vodka\launcher-config.json` (`larpExe`, `gameDir`, `dataDir`,
+  `cacheDir`) and passes `dataDir` to `vodka.exe` as `LARP_DATA_DIR`; on the machine examined,
+  saves were in `%APPDATA%\app.skuza.vodka\data\<title id>\saves`. Found by reading that file
+  and the strings in the installed binaries, not in the Vodka source above.
+- **Consequence**: setting `LARP_DATA_DIR`, `LARP_CACHE_DIR` and `LARP_MODS_DIR` to ViceMP's own
+  portable folders gives a run its own saves, settings and cache without touching the player's. ViceMP tests always run that way
   (`scripts/vodka-test.cmd`), and the plugin refuses multiplayer otherwise.
 
 ## 4. ReVIvedMP (prior art, partly ported)
