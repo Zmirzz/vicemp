@@ -24,7 +24,7 @@ use vicemp_protocol::{
 use vicemp_scripting::{Action, PlayerView, ScriptHost};
 use vicemp_transport::{Connection, TokenBucket};
 
-pub use config::Config;
+pub use config::{Config, MoveAction};
 
 /// Clients must match the server's major and minor version.
 pub const VERSION: [u16; 3] = [0, 3, 0];
@@ -32,6 +32,12 @@ pub const VERSION: [u16; 3] = [0, 3, 0];
 pub const WORLD_TIME_EVERY_US: u64 = 30_000_000;
 /// Orphaned entities are offered to nearby players this often.
 pub const MIGRATE_EVERY_US: u64 = 1_000_000;
+/// A character may land this close to where the server teleported it, metres, however far away.
+const TELEPORT_LANDING_M: f64 = 10.0;
+/// After coming back to life a character may appear anywhere for this long (a respawn moves it).
+const RESPAWN_GRACE_US: u64 = 5_000_000;
+/// Movement warnings are logged at most this often per player; all are counted.
+const MOVE_LOG_EVERY_US: u64 = 5_000_000;
 /// Snapshot priority: an entity this far away gains half as much priority per tick as one at
 /// the player's feet (metres). See `send_snapshots`.
 const PRIORITY_HALF_AT_M: f64 = 50.0;
@@ -63,6 +69,13 @@ struct Player {
     hits: TokenBucket,
     /// Who last dealt it accepted damage, for the death log.
     last_hit_by: Option<PlayerId>,
+    /// Metres its character may still move (`movement.max_speed`, a second's worth at most).
+    moves: TokenBucket,
+    /// Where the server last teleported it, until it lands there.
+    teleport_to: Option<[f64; 3]>,
+    /// Until then its character may jump anywhere (it just came back to life).
+    respawn_until_us: u64,
+    last_move_log_us: Option<u64>,
     /// Chat lines it may still send (`[chat]`).
     chat: TokenBucket,
 }
@@ -107,6 +120,8 @@ pub struct Metrics {
     pub deaths: u64,
     pub chat_lines: u64,
     pub queries: u64,
+    /// Moves of a character faster than `movement.max_speed`.
+    pub too_fast: u64,
 }
 
 /// Table sizes from [`Server::sizes`].
@@ -474,6 +489,10 @@ impl Server {
             hits: TokenBucket::new(self.cfg.combat.max_hits_per_second as f64, self.cfg.combat.max_hits_per_second as f64),
             last_hit_by: None,
             chat: TokenBucket::new(self.cfg.chat.lines_per_second, self.cfg.chat.burst as f64),
+            moves: move_bucket(self.cfg.movement.max_speed),
+            teleport_to: None,
+            respawn_until_us: 0,
+            last_move_log_us: None,
         };
         let me = self.registry.get(entity).expect("just created");
         let mut events = vec![Event::EntitySpawn {
@@ -494,6 +513,7 @@ impl Server {
             let pos = self.cfg.spawn.points[self.next_spawn % self.cfg.spawn.points.len()];
             self.next_spawn = self.next_spawn.wrapping_add(1);
             events.push(Event::Teleport { pos });
+            p.teleport_to = Some(pos);
         }
         for ev in events {
             queue(&mut p, &ev);
@@ -554,7 +574,21 @@ impl Server {
         match rx.msg {
             Message::Ping { t0 } => send(p, Message::Pong { t0, t1: now_us }, out),
             Message::StateUpdate { entries, .. } if rx.newest => {
+                let own = p.entity;
                 for (eid, state) in entries {
+                    if eid == own {
+                        match self.check_move(id, own, state.pos, now_us) {
+                            Move::Keep => {}
+                            Move::Ignore => {
+                                self.metrics.rejected_updates += 1;
+                                continue;
+                            }
+                            Move::Kick => {
+                                self.kick(id, "moving too fast", now_us, out);
+                                return;
+                            }
+                        }
+                    }
                     if self.registry.apply_update(id, eid, state, now_us).is_err() {
                         self.metrics.rejected_updates += 1;
                     }
@@ -572,7 +606,7 @@ impl Server {
             return;
         }
         match ev {
-            Event::ReportVitals { vitals } => self.report_vitals(from, vitals),
+            Event::ReportVitals { vitals } => self.report_vitals(from, vitals, now_us),
             Event::Say { text } => {
                 self.say(from, text, now_us);
                 // What scripts did about this line comes before the answer to the next one.
@@ -695,9 +729,12 @@ impl Server {
         std::mem::take(&mut self.bans_changed)
     }
 
-    fn report_vitals(&mut self, from: PlayerId, vitals: Vitals) {
+    fn report_vitals(&mut self, from: PlayerId, vitals: Vitals, now_us: u64) {
         let Some(p) = self.players.get_mut(&from) else { return };
         let was_alive = p.vitals.is_none_or(|v| !v.dead());
+        if p.vitals.is_some_and(|v| v.dead()) && !vitals.dead() {
+            p.respawn_until_us = now_us + RESPAWN_GRACE_US;
+        }
         p.vitals = Some(vitals);
         let entity = p.entity;
         if vitals.dead() && was_alive {
@@ -913,6 +950,45 @@ impl Server {
         true
     }
 
+    /// Checks a reported position of a player's own character against `[movement]`: the distance
+    /// from the last accepted one comes out of a bucket that refills at `max_speed` m/s. A landing
+    /// near a server teleport, the first report and moves while dead or just after coming back to
+    /// life are free.
+    fn check_move(&mut self, id: PlayerId, entity: NetId, pos: [f64; 3], now_us: u64) -> Move {
+        let max_speed = self.cfg.movement.max_speed;
+        let Some(old) = self.registry.get(entity).filter(|e| e.reported) else { return Move::Keep };
+        let (from, since_us) = (old.state.pos, old.updated_us);
+        let Some(p) = self.players.get_mut(&id) else { return Move::Keep };
+        if let Some(target) = p.teleport_to {
+            if dist2(&pos, &target).sqrt() <= TELEPORT_LANDING_M {
+                p.teleport_to = None;
+                p.moves = move_bucket(max_speed);
+                return Move::Keep;
+            }
+        }
+        let metres = dist2(&pos, &from).sqrt();
+        // A dead character is moved by the game's respawn, which may be reported before the
+        // character's return to life is.
+        let dead = p.vitals.is_some_and(|v| v.dead());
+        if max_speed == 0.0 || dead || now_us < p.respawn_until_us || p.moves.try_take(now_us, metres) {
+            return Move::Keep;
+        }
+        self.metrics.too_fast += 1;
+        let seconds = now_us.saturating_sub(since_us) as f64 / 1e6;
+        if p.last_move_log_us.is_none_or(|t| now_us.saturating_sub(t) >= MOVE_LOG_EVERY_US) {
+            p.last_move_log_us = Some(now_us);
+            tracing::warn!(player = id.0, name = p.name, metres, seconds, max_speed, "moved too fast");
+        }
+        if let Some(s) = self.scripts.as_mut() {
+            s.player_too_fast(id.0, metres, seconds);
+        }
+        match self.cfg.movement.action {
+            MoveAction::Log => Move::Keep,
+            MoveAction::Ignore => Move::Ignore,
+            MoveAction::Kick => Move::Kick,
+        }
+    }
+
     /// Tells a player's client to put its character at `pos` (the frame clients report positions
     /// in). The server's own copy moves when the client next reports.
     pub fn teleport(&mut self, id: PlayerId, pos: [f64; 3]) -> Result<(), String> {
@@ -921,6 +997,7 @@ impl Server {
         }
         let p = self.players.get_mut(&id).ok_or_else(|| format!("no player {}", id.0))?;
         queue(p, &Event::Teleport { pos });
+        p.teleport_to = Some(pos);
         Ok(())
     }
 
@@ -1216,6 +1293,18 @@ impl Server {
             }
         }
     }
+}
+
+/// What [`Server::check_move`] decided.
+enum Move {
+    Keep,
+    Ignore,
+    Kick,
+}
+
+/// A second's worth of travel at `max_speed`, plus slack for a stationary start.
+fn move_bucket(max_speed: f64) -> TokenBucket {
+    TokenBucket::new(max_speed, max_speed + 20.0)
 }
 
 fn dist2(a: &[f64; 3], b: &[f64; 3]) -> f64 {

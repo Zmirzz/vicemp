@@ -66,6 +66,15 @@ enabled = true
 per_second = 50
 player_names = true
 
+[movement]
+# How fast a player's character may move, metres per second averaged over a second (0: no
+# check). A move past it does `action`: "log" (count and log, keep it), "ignore" (others keep
+# seeing the old position) or "kick". Server teleports, and moves while dead or just after
+# coming back to life, are not counted. The game's fastest vehicles and its own teleports
+# (cutscenes, missions) are not measured yet, so the default only logs.
+max_speed = 250.0
+action = "log"
+
 [spawn]
 # Positions joining players are moved to, in turn, as [x, y, z]. Empty: wherever their game has
 # them. Example: points = [[-1200.0, 300.0, 18.0], [-1210.0, 300.0, 18.0]]

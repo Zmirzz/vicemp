@@ -89,6 +89,7 @@ Everything is in the `vicemp` table. Player ids are numbers; positions are metre
 | `playerDeath`      | `id`, `killer` (id or `nil`)   | `killer` is whoever last dealt accepted damage |
 | `playerHit`        | `attacker`, `victim`, `amount` | After the server's own checks (`[combat]`). Return `false` to cancel it |
 | `playerChat`       | `id`, `text`                   | A chat line (not a `/command`). Return `false` to keep it from everyone |
+| `playerTooFast`    | `id`, `metres`, `seconds`      | The player's character moved faster than `movement.max_speed` allows (after `[movement]`'s own action) |
 
 Any other name (1-64 letters, digits, `-`, `_`, `:`, `.`) is an event resources send each other.
 A server event's name in the wrong case (`playerjoin`) is refused as a typo.

@@ -58,8 +58,10 @@ use (`save_isolation`, RESEARCH.md §3.4).
   rate-limited separately (`[query]`).
 - **Queries reveal player names** to anyone who asks. Set `query.player_names = false` to keep
   them private, or `query.enabled = false` to answer nothing.
-- **Plausibility over time** (teleports, impossible speeds between updates) is not checked; only
-  each value is. Owners can move their own entities anywhere within bounds.
+- **Plausibility over time** is checked only for players' own characters' movement
+  (`[movement]`), by default only logged since the game's real speeds are not measured. A client
+  can report its character dead to move freely, and can move at up to `max_speed`. Other
+  entities it owns, and health over time, are checked per value only.
 - **Name impersonation**: names are unique only ignoring ASCII case, and Unicode look-alikes are
   allowed.
 - **Bans are by name and address only.** There are no accounts: a banned player can come back

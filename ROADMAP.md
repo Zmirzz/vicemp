@@ -113,7 +113,9 @@ protocol; Ctrl+C handling; long-run soak tests.
 - [x] Snapshot priority accumulation: far entities get through a short budget
 - [x] Simulated soak: players joining, quitting and crashing with chat and a script on a lossy
       network leave no server state behind
-- [ ] Plausibility over time
+- [x] Movement over time (`[movement]`: speed allowance per player, log / ignore / kick,
+      `playerTooFast` for scripts); the game's real top speeds are not measured yet
+- [ ] Other plausibility over time (health, hit timing)
 - [ ] Delta compression
 - [ ] Encryption and authenticated sessions
 

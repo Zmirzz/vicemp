@@ -198,7 +198,8 @@ pub struct ScriptHost {
 
 /// Names of the server's own events scripts can handle with `vicemp.on`. Any other valid name is
 /// an event resources send each other with `vicemp.emit`.
-pub const EVENTS: [&str; 6] = ["playerConnecting", "playerJoin", "playerLeave", "playerDeath", "playerHit", "playerChat"];
+pub const EVENTS: [&str; 7] =
+    ["playerConnecting", "playerJoin", "playerLeave", "playerDeath", "playerHit", "playerChat", "playerTooFast"];
 
 /// Longest text scripts may pass to `vicemp.log` or `vicemp.kick`, bytes.
 const MAX_TEXT: usize = 500;
@@ -435,6 +436,12 @@ impl ScriptHost {
     /// `reason` is one of "quit", "timeout", "kicked", "replaced".
     pub fn player_left(&mut self, id: u16, reason: &str) {
         self.emit("playerLeave", |_| Ok((id, reason.to_string())));
+        self.deliver();
+    }
+
+    /// A player's character moved `metres` in `seconds`, faster than `movement.max_speed`.
+    pub fn player_too_fast(&mut self, id: u16, metres: f64, seconds: f64) {
+        self.emit("playerTooFast", |_| Ok((id, metres, seconds)));
         self.deliver();
     }
 

@@ -15,6 +15,34 @@ pub struct Config {
     pub chat: ChatSection,
     pub spawn: SpawnSection,
     pub query: QuerySection,
+    pub movement: MovementSection,
+}
+
+/// Movement checked over time: how far a player's character may move between two reports.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct MovementSection {
+    /// Fastest a character may travel, m/s, on average over a second. 0 turns the check off.
+    pub max_speed: f64,
+    /// What a move past `max_speed` does: `log` (count and log it, keep the move), `ignore`
+    /// (keep the old position; others do not see the jump) or `kick`.
+    pub action: MoveAction,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MoveAction {
+    Log,
+    Ignore,
+    Kick,
+}
+
+impl Default for MovementSection {
+    fn default() -> Self {
+        // Generous: the game's fastest vehicles and its own teleports (respawns, cutscenes) are
+        // not measured yet, so the default only logs.
+        Self { max_speed: 250.0, action: MoveAction::Log }
+    }
 }
 
 /// Answers to server-browser queries (wire spec, Query and Info): name, player count and names,
@@ -202,6 +230,9 @@ impl Config {
         let name = &self.server.name;
         if name.trim().is_empty() || name.len() > vicemp_protocol::MAX_SERVER_NAME || name.chars().any(char::is_control) {
             return Err(format!("server.name must be 1..={} bytes with no control characters", vicemp_protocol::MAX_SERVER_NAME));
+        }
+        if !(self.movement.max_speed.is_finite() && self.movement.max_speed >= 0.0) {
+            return Err("movement.max_speed must be 0 (off) or positive".into());
         }
         if self.query.per_second == 0 {
             return Err("query.per_second must be positive (set query.enabled = false to turn queries off)".into());
