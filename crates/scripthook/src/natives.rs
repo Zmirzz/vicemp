@@ -50,6 +50,7 @@ pub const fn engine_hash(name: &str) -> u64 {
 }
 
 /// A script entity reference (`shvi_entity_ref`). Both words 0 is the null reference.
+#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EntityRef {
     pub lo: u64,
@@ -65,7 +66,17 @@ impl EntityRef {
 /// The natives ViceMP's local-player read needs.
 pub const PLAYER_READ_NATIVES: [&str; 3] = ["PLAYER_PED_ID", "GET_ENTITY_COORDS", "GET_ENTITY_ROTATION"];
 
-/// Native calls, valid only inside a tick callback (the host refuses them anywhere else).
+/// The natives the spawn-ped experiment needs besides `ped_create`. Cells from ScriptHook VI
+/// `nativedb/db/1794606036/natives.json`: `DOES_ENTITY_EXIST` (entity: 2 cells, returns a bool),
+/// `SET_ENTITY_AS_MISSION_ENTITY` (entity, bool, bool: cells 2, 1, 1) and `DELETE_PED` (one cell: the
+/// address of the reference, which the trainer notes it clears). ScriptHook VI's trainer deletes
+/// peds this way on an owner tick (`samples/trainer/trainer.hpp:1209-1210`; `docs/TRAINER.md`
+/// §3, "19 of 19 vehicles gone" for the vehicle equivalent).
+pub const SPAWN_PED_NATIVES: [&str; 5] =
+    ["PLAYER_PED_ID", "GET_ENTITY_COORDS", "DOES_ENTITY_EXIST", "SET_ENTITY_AS_MISSION_ENTITY", "DELETE_PED"];
+
+/// Native calls, valid only inside a tick callback or script fiber (the host refuses them anywhere
+/// else).
 pub struct Natives<'a> {
     host: &'a Host,
 }
@@ -108,6 +119,24 @@ impl<'a> Natives<'a> {
     /// units and axis order on GTA VI are not verified; ViceMP only logs them for now.
     pub fn entity_rotation(&self, e: EntityRef, order: i32) -> [f32; 3] {
         vector3(self.call("GET_ENTITY_ROTATION", &[e.lo, e.hi, order as i64 as u64]))
+    }
+
+    /// `DOES_ENTITY_EXIST(entity)`. The table records the return as a byte (`movzx al`), so only
+    /// the low byte of the cell is read.
+    pub fn does_entity_exist(&self, e: EntityRef) -> bool {
+        self.call("DOES_ENTITY_EXIST", &[e.lo, e.hi])[0] as u8 != 0
+    }
+
+    /// `SET_ENTITY_AS_MISSION_ENTITY(entity, script_host_object, grab_from_other_script)`. Acts for
+    /// the running script: call it on an owner tick.
+    pub fn set_entity_as_mission_entity(&self, e: EntityRef, script_host_object: bool, grab: bool) {
+        self.call("SET_ENTITY_AS_MISSION_ENTITY", &[e.lo, e.hi, script_host_object as u64, grab as u64]);
+    }
+
+    /// `DELETE_PED(&ped)`: deletes the ped if the running script owns it. Call it on an owner tick
+    /// after [`Natives::set_entity_as_mission_entity`]. The game may clear `*ped`.
+    pub fn delete_ped(&self, ped: &mut EntityRef) {
+        self.call("DELETE_PED", &[ped as *mut EntityRef as u64]);
     }
 }
 
@@ -191,5 +220,26 @@ mod tests {
         assert_eq!(calls[0], (engine_hash("PLAYER_PED_ID"), vec![]));
         assert_eq!(calls[2], (engine_hash("GET_ENTITY_COORDS"), vec![0x11, 0x22, 1]));
         assert_eq!(calls[3], (engine_hash("GET_ENTITY_ROTATION"), vec![0x11, 0x22, u64::MAX]), "ints sign-extend");
+    }
+
+    #[test]
+    fn spawn_natives_push_the_table_cells() {
+        let host = host();
+        // SAFETY: the fake host allows calls anywhere.
+        let n = unsafe { Natives::in_tick(&host) };
+        let mut ped = EntityRef { lo: 0x33, hi: 0x44 };
+
+        REPLY.with(|r| *r.borrow_mut() = [0xFFFF_FF00, 0, 0, 0]);
+        assert!(!n.does_entity_exist(ped), "only the low byte is the bool");
+        REPLY.with(|r| *r.borrow_mut() = [1, 0, 0, 0]);
+        assert!(n.does_entity_exist(ped));
+        n.set_entity_as_mission_entity(ped, true, true);
+        n.delete_ped(&mut ped);
+
+        let calls = CALLS.with(|c| c.borrow().clone());
+        let tail = &calls[calls.len() - 3..];
+        assert_eq!(tail[0], (engine_hash("DOES_ENTITY_EXIST"), vec![0x33, 0x44]));
+        assert_eq!(tail[1], (engine_hash("SET_ENTITY_AS_MISSION_ENTITY"), vec![0x33, 0x44, 1, 1]));
+        assert_eq!(tail[2], (engine_hash("DELETE_PED"), vec![&raw mut ped as u64]), "one cell: the reference's address");
     }
 }

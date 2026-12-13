@@ -8,6 +8,9 @@
 //! declares only the prefix it needs, up to `native_exists` (ABI 1.5), so it also runs on any
 //! newer 1.x host.
 //!
+//! [`script`] reads further fields, through `ped_create` (ABI 1.12), only when the host's `size`
+//! covers them.
+//!
 //! Threading (same header): a tick callback runs on the game's script thread, before the script
 //! fibers; natives may be called there and nowhere else. ScriptHook VI picks one worker thread
 //! and moves to another when that one goes quiet (RESEARCH.md §9), so a callback must not assume
@@ -18,10 +21,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 pub mod natives;
 pub mod sample;
+pub mod script;
 pub mod ticks;
 
-pub use natives::{EntityRef, Natives, PLAYER_READ_NATIVES, engine_hash};
+pub use natives::{EntityRef, Natives, PLAYER_READ_NATIVES, SPAWN_PED_NATIVES, engine_hash};
 pub use sample::{PlayerReading, PlayerSample, PlayerSlot};
+pub use script::{Fiber, ScriptApi, model_key};
 pub use ticks::{TickCounter, TickReport, TickSnapshot};
 
 /// `SHVI_ABI_MAJOR` this binding speaks.
@@ -93,6 +98,8 @@ pub enum HostError {
     AbiMajor { host: u16 },
     /// The host is older than ABI 1.5 (no `native_exists`).
     TooOld { size: u32, minor: u16 },
+    /// The host is too old for one feature (the rest still works).
+    TooOldFor { minor: u16, needs: &'static str },
     /// A field the binding needs is null.
     Missing(&'static str),
 }
@@ -105,6 +112,7 @@ impl std::fmt::Display for HostError {
             HostError::TooOld { size, minor } => {
                 write!(f, "ScriptHook VI ABI 1.{minor} (table {size} bytes) is too old; ViceMP needs 1.5 or newer")
             }
+            HostError::TooOldFor { minor, needs } => write!(f, "ScriptHook VI ABI 1.{minor} is too old; this needs {needs}"),
             HostError::Missing(name) => write!(f, "ScriptHook VI table has no {name}"),
         }
     }

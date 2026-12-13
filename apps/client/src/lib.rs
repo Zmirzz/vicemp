@@ -9,7 +9,9 @@
 //! counts** ([`vicemp_scripthook::TickCounter`]) and logs the tick rate from its own thread. It
 //! installs **no hooks of its own** and writes **no game memory**. It calls natives only in the
 //! opt-in experiment `VICEMP_EXPERIMENT=read-player` (`vodka-test.cmd -ReadPlayer`): read-only
-//! `PLAYER_PED_ID`, `GET_ENTITY_COORDS` and `GET_ENTITY_ROTATION`, logged raw. Joining a
+//! `PLAYER_PED_ID`, `GET_ENTITY_COORDS` and `GET_ENTITY_ROTATION`, logged raw; and in
+//! `VICEMP_EXPERIMENT=spawn-ped` (`-SpawnPed`, [`spawn`]): one ped created, watched and deleted
+//! from a ScriptHook VI script fiber. Joining a
 //! server is not started: no game operation is verified yet (COMPATIBILITY.md). Multiplayer also
 //! requires a test data folder ([`save_isolation`]), so testing never touches the player's own
 //! saves.
@@ -19,6 +21,7 @@
 
 pub mod log;
 pub mod probe;
+pub mod spawn;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -128,7 +131,11 @@ pub fn plugin_main(log: &log::Log) {
     }
     match SHVI.state() {
         Shared::TICKING => {
-            log.line("game-thread tick: ScriptHook VI tick registered (counting only, no game calls)");
+            log.line("game-thread tick: ScriptHook VI tick registered (game calls only in the experiments below)");
+            match spawn::stage() {
+                spawn::Stage::Off => {}
+                s => log.line(&format!("experiment spawn-ped: {}", s.text())),
+            }
             log.line("multiplayer session not started: no game operation is verified yet (see COMPATIBILITY.md)");
             let reading = shvi_entry_state::read_player();
             if let Some(why) = shvi_entry_state::read_player_note() {
@@ -161,11 +168,17 @@ pub fn watch_ticks(log: &log::Log, shared: &Shared, every: Duration, reports: Op
     let mut last: TickSnapshot = first;
     let mut at = Instant::now();
     let mut done = 0;
+    let mut spawn_seen = spawn::stage();
     while reports.is_none_or(|n| done < n) {
         std::thread::sleep(every);
         let now = shared.ticks.snapshot();
         let report = now.since(&last, at.elapsed());
         log.line(&format!("ticks: {report} (total {})", now.count));
+        let s = spawn::stage();
+        if s != spawn_seen {
+            log.line(&format!("experiment spawn-ped: {} (details in shvi.log)", s.text()));
+            spawn_seen = s;
+        }
         if let Some(slot) = player {
             let r = slot.read();
             match r.sample {
@@ -286,13 +299,14 @@ mod shvi_entry_state {
 #[cfg(windows)]
 mod shvi_entry {
     use super::shvi_entry_state::READ_PLAYER;
+    use super::spawn::{self, Ref, Stage, World};
     use super::{PLAYER, READ_PLAYER_AFTER_TICKS, READ_PLAYER_EVERY_TICKS, SHVI};
     use std::ffi::{c_int, c_void};
     use std::sync::OnceLock;
     use std::sync::atomic::Ordering;
     use vicemp_scripthook::{
-        ApiPrefix, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED, SHVI_OK, Shared,
-        status_text, supported_build,
+        ApiPrefix, EntityRef, Fiber, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED,
+        SHVI_OK, SPAWN_PED_NATIVES, ScriptApi, Shared, model_key, status_text, supported_build,
     };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
@@ -333,6 +347,98 @@ mod shvi_entry {
         }
     }
 
+    static SCRIPT: OnceLock<ScriptApi> = OnceLock::new();
+
+    /// The spawn-ped experiment's view of the game, inside its fiber.
+    struct FiberWorld<'a> {
+        fiber: Fiber<'a>,
+        model: u64,
+    }
+
+    impl World for FiberWorld<'_> {
+        fn wait(&mut self, ms: u32) {
+            self.fiber.wait(ms)
+        }
+        fn blocked(&mut self) -> bool {
+            HOST.get().is_none_or(|h| h.is_blocked())
+        }
+        fn ticks(&mut self) -> u64 {
+            SHVI.ticks.snapshot().count
+        }
+        fn owner_tick(&mut self) -> bool {
+            self.fiber.owner_tick() == SHVI_OK
+        }
+        fn player_pos(&mut self) -> Option<[f32; 3]> {
+            let n = self.fiber.natives();
+            n.player_ped().map(|me| n.entity_coords(me, true))
+        }
+        fn ped_create(&mut self, pos: [f32; 3], heading: f32) -> Result<Ref, i32> {
+            self.fiber.ped_create(self.model, pos, heading, 0).map(|r| (r.lo, r.hi))
+        }
+        fn exists(&mut self, e: Ref) -> bool {
+            self.fiber.natives().does_entity_exist(EntityRef { lo: e.0, hi: e.1 })
+        }
+        fn coords(&mut self, e: Ref) -> [f32; 3] {
+            self.fiber.natives().entity_coords(EntityRef { lo: e.0, hi: e.1 }, false)
+        }
+        fn set_mission_entity(&mut self, e: Ref) {
+            self.fiber.natives().set_entity_as_mission_entity(EntityRef { lo: e.0, hi: e.1 }, true, true)
+        }
+        fn delete_ped(&mut self, e: Ref) -> Ref {
+            let mut r = EntityRef { lo: e.0, hi: e.1 };
+            self.fiber.natives().delete_ped(&mut r);
+            (r.lo, r.hi)
+        }
+        fn log(&mut self, line: &str) {
+            if let Some(h) = HOST.get() {
+                h.log(line)
+            }
+        }
+    }
+
+    /// The spawn-ped fiber: runs the sequence once, then only yields.
+    unsafe extern "C" fn spawn_fiber(_user: *mut c_void) {
+        if let Some(api) = SCRIPT.get() {
+            // SAFETY: ScriptHook VI runs this function as a script fiber.
+            let fiber = unsafe { Fiber::enter(api) };
+            let mut world = FiberWorld { fiber, model: model_key(spawn::MODEL_NAME) };
+            spawn::run(&mut world);
+            loop {
+                world.fiber.wait(1000);
+            }
+        }
+    }
+
+    /// Checks what the spawn-ped experiment needs and registers its fiber.
+    fn start_spawn(host: &Host, module: *mut c_void) {
+        let api = match host.script_api() {
+            Ok(a) => a,
+            Err(e) => {
+                host.log(&format!("ViceMP: spawn-ped off: {e}"));
+                spawn::set_stage(Stage::Unavailable);
+                return;
+            }
+        };
+        let missing: Vec<&str> = SPAWN_PED_NATIVES.iter().copied().filter(|n| !host.native_exists(n)).collect();
+        if !missing.is_empty() {
+            host.log(&format!("ViceMP: spawn-ped off, not bound in this build: {}", missing.join(", ")));
+            spawn::set_stage(Stage::Unavailable);
+            return;
+        }
+        let api = *SCRIPT.get_or_init(|| api);
+        // SAFETY: `module` is in this DLL; the fiber takes no user data.
+        match unsafe { api.script_register(module, spawn_fiber, std::ptr::null_mut()) } {
+            Ok(()) => {
+                host.log("ViceMP: spawn-ped fiber registered");
+                spawn::set_stage(Stage::WaitingForWorld);
+            }
+            Err(rc) => {
+                host.log(&format!("ViceMP: spawn-ped off: script_register refused: {}", status_text(rc)));
+                spawn::set_stage(Stage::Unavailable);
+            }
+        }
+    }
+
     /// # Safety
     /// Called by ScriptHook VI with its API table.
     #[unsafe(no_mangle)]
@@ -363,10 +469,13 @@ mod shvi_entry {
         }
         let _ = HOST.set(host);
         let module = &MODULE_ANCHOR as *const u8 as *mut c_void;
+        if super::experiment(std::env::var("VICEMP_EXPERIMENT").ok().as_deref(), "spawn-ped") {
+            start_spawn(&host, module);
+        }
         // SAFETY: `module` is in this DLL; `on_tick` takes no user data.
         match unsafe { host.tick_register(module, on_tick, std::ptr::null_mut()) } {
             Ok(()) => {
-                host.log(&format!("ViceMP: ABI {major}.{minor}, {}; tick registered (counting only)", known.label));
+                host.log(&format!("ViceMP: ABI {major}.{minor}, {}; tick registered", known.label));
                 SHVI.state.store(Shared::TICKING, Ordering::Release);
                 SHVI_OK
             }

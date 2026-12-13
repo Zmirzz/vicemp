@@ -44,7 +44,9 @@ Tools (MSVC, MASM, CMake, Ninja), runs its tests and assembles `target\scripthoo
 `ScriptHookVI.dll`, `shvi\shvi_crash.exe`, the NativeDB for build 1794606036, every licence the
 binaries need and `shvi\SOURCE.txt` (commit, hashes). Its sample plugins are left out. The test
 launcher copies the bundle into `portable\mods`; `-NoScriptHook` runs without it. `-ReadPlayer`
-turns on the read-only player read experiment (position and rotation in `vicemp.log`). A
+turns on the read-only player read experiment (position and rotation in `vicemp.log`).
+`-SpawnPed` creates one ped 2 m from the player once a save is loaded, watches it for 10 s and
+deletes it (each step in `shvi.log`, the stage reached in `vicemp.log`); the two may be combined. A
 `ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
 
 **The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play
