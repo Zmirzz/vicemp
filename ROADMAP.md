@@ -48,10 +48,11 @@ multiplayer without an isolated data folder.
    the first 600) and logs them raw; 107 reads, positions follow play. Rotation z stayed within
    ±π (looks like radians), but units, axis order and sign are not checked against the facing,
    so no quaternion and no `ReadLocalPlayer` yet (the facing check was skipped for now).
-   **Built, not run**: `vodka-test.cmd -SpawnPed` (RESEARCH.md §10 (b) and (c)) creates one
+   **Create and delete seen in the game 2026-12-13** (COMPATIBILITY.md §5): `vodka-test.cmd -SpawnPed` (RESEARCH.md §10 (b) and (c)) creates one
    `cs_mandy` ped 2 m from the player with `ped_create` in a script fiber, watches it for 10 s,
    then deletes it on an owner tick (`SET_ENTITY_AS_MISSION_ENTITY`, `DELETE_PED`) and checks it
-   is gone (`apps/client/src/spawn.rs`). The rest
+   is gone (`apps/client/src/spawn.rs`); the player saw the ped appear and disappear. Next: (d)
+   moving it with `SET_ENTITY_COORDS` (RESEARCH.md §10). The rest
    of step 5 is planned in RESEARCH.md §10 (fibers and owner ticks for create and delete, the
    recorded `SET_ENTITY_COORDS` hazards, no native-lock recovery under Vodka).
 
