@@ -46,7 +46,11 @@ binaries need and `shvi\SOURCE.txt` (commit, hashes). Its sample plugins are lef
 launcher copies the bundle into `portable\mods`; `-NoScriptHook` runs without it. `-ReadPlayer`
 turns on the read-only player read experiment (position and rotation in `vicemp.log`).
 `-SpawnPed` creates one ped 2 m from the player once a save is loaded, watches it for 10 s and
-deletes it (each step in `shvi.log`, the stage reached in `vicemp.log`); the two may be combined. A
+deletes it (each step in `shvi.log`, the stage reached in `vicemp.log`); the two may be combined.
+Two copies of the game on one PC: `scripts\new-portable.cmd -To portable2` copies ViceMP's portable
+folder (test saves, cache, launch options, key bindings; ~19 GB), then start
+`scripts\vodka-test.cmd` and `scripts\vodka-test.cmd -Portable portable2`. Each copy writes only its
+own folder. The second rebuilds its pipelines slowly while the first runs. A
 `ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
 
 **The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play
