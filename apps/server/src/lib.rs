@@ -13,12 +13,14 @@ use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::BuildHasher;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use vicemp_entities::{Change, InterestGrid, Registry};
 use vicemp_protocol::{
     EntityKind, Event, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason,
     SnapshotEntry, TransformState, Vitals, WorldId, leave_reason, password_proof, peek_protocol,
 };
+use vicemp_scripting::{Action, PlayerView, ScriptHost};
 use vicemp_transport::{Connection, TokenBucket};
 
 pub use config::Config;
@@ -92,6 +94,18 @@ pub enum HitRefused {
     AttackerDead,
     TooMuchDamage,
     RateLimited,
+    /// A script's `playerHit` handler returned false.
+    Script,
+}
+
+fn leave_text(reason: u8) -> &'static str {
+    match reason {
+        leave_reason::QUIT => "quit",
+        leave_reason::TIMEOUT => "timeout",
+        leave_reason::KICKED => "kicked",
+        leave_reason::REPLACED => "replaced",
+        _ => "unknown",
+    }
 }
 
 pub struct Server {
@@ -109,12 +123,17 @@ pub struct Server {
     clock_base_us: Option<u64>,
     last_world_time_us: u64,
     last_migrate_us: u64,
+    /// The weather sent to players (config, then scripts).
+    weather: u32,
+    scripts: Option<ScriptHost>,
+    resource_dir: Option<PathBuf>,
     pub metrics: Metrics,
 }
 
 impl Server {
     pub fn new(cfg: Config) -> Result<Self, String> {
         cfg.validate()?;
+        let cfg_weather = cfg.weather()?;
         let hellos = TokenBucket::new(cfg.network.max_hellos_per_second as f64, cfg.network.max_hellos_per_second as f64);
         Ok(Self {
             required_build: cfg.required_build(),
@@ -130,6 +149,9 @@ impl Server {
             clock_base_us: None,
             last_world_time_us: 0,
             last_migrate_us: 0,
+            weather: cfg_weather,
+            scripts: None,
+            resource_dir: None,
             metrics: Metrics::default(),
         })
     }
@@ -238,6 +260,7 @@ impl Server {
                 },
             }
         }
+        self.apply_script_actions(now_us, &mut out);
         self.flush_kicks(now_us, &mut out);
         self.count_out(&out);
         out
@@ -349,9 +372,8 @@ impl Server {
         events.extend(self.players.values().map(|o| Event::PlayerJoined { id: o.id, name: o.name.clone() }));
         events.push(Event::PlayerJoined { id, name: name.clone() });
         events.push(Event::WorldTime { minutes: self.world_minutes(now_us), ms_per_minute: self.cfg.world.ms_per_minute });
-        let weather = self.cfg.weather().unwrap_or(0);
-        if weather != 0 {
-            events.push(Event::Weather { kind: weather });
+        if self.weather != 0 {
+            events.push(Event::Weather { kind: self.weather });
         }
         for ev in events {
             queue(&mut p, &ev);
@@ -370,6 +392,11 @@ impl Server {
         self.metrics.joins += 1;
         self.by_addr.insert(addr, id);
         self.players.insert(id, p);
+        if self.scripts.is_some() {
+            self.sync_script_view();
+            self.scripts.as_mut().expect("checked").player_joined(id.0, &name);
+            self.apply_script_actions(now_us, out);
+        }
     }
 
     fn on_player_packet(&mut self, id: PlayerId, packet: Packet, now_us: u64, out: &mut Out) {
@@ -445,11 +472,16 @@ impl Server {
         let entity = p.entity;
         if vitals.dead() && was_alive {
             self.metrics.deaths += 1;
-            let killer = p.last_hit_by.take().and_then(|k| self.players.get(&k)).map(|k| k.name.clone());
+            let killer_id = p.last_hit_by.take();
+            let killer = killer_id.and_then(|k| self.players.get(&k)).map(|k| k.name.clone());
             let name = self.players[&from].name.clone();
             match killer {
                 Some(k) => tracing::info!(player = from.0, "{name} was killed by {k}"),
                 None => tracing::info!(player = from.0, "{name} died"),
+            }
+            if self.scripts.is_some() {
+                self.sync_script_view();
+                self.scripts.as_mut().expect("checked").player_died(from.0, killer_id.map(|k| k.0));
             }
         }
         for o in self.players.values_mut() {
@@ -497,6 +529,12 @@ impl Server {
         if !self.players.get_mut(&from).expect("joined").hits.try_take(now_us, 1.0) {
             return Err(HitRefused::RateLimited);
         }
+        if self.scripts.is_some() {
+            self.sync_script_view();
+            if !self.scripts.as_mut().expect("checked").allow_hit(from.0, victim.0, amount) {
+                return Err(HitRefused::Script);
+            }
+        }
         Ok(victim)
     }
 
@@ -517,6 +555,10 @@ impl Server {
             queue(other, &Event::PlayerLeft { id, reason });
         }
         let _ = now_us;
+        if self.scripts.is_some() {
+            self.sync_script_view();
+            self.scripts.as_mut().expect("checked").player_left(id.0, leave_text(reason));
+        }
     }
 
     /// Tells every player that can see an entity about an ownership change or destruction.
@@ -550,6 +592,147 @@ impl Server {
             }
             self.leave(id, leave_reason::KICKED, now_us);
         }
+    }
+
+    /// Runs `host`'s resources from now on. `resource_dir` is where `start` finds resources by name.
+    pub fn set_scripts(&mut self, host: ScriptHost, resource_dir: Option<PathBuf>) {
+        self.scripts = Some(host);
+        self.resource_dir = resource_dir;
+        self.sync_script_view();
+    }
+
+    pub fn scripts(&self) -> Option<&ScriptHost> {
+        self.scripts.as_ref()
+    }
+
+    /// What scripts see: every player with its character's last state.
+    fn sync_script_view(&mut self) {
+        let Some(s) = self.scripts.as_mut() else { return };
+        let registry = &self.registry;
+        s.set_players(self.players.values().map(|p| {
+            let e = registry.get(p.entity);
+            PlayerView {
+                id: p.id.0,
+                name: p.name.clone(),
+                pos: e.map_or([0.0; 3], |e| e.state.pos),
+                health: p.vitals.map(|v| (v.health, v.max)),
+                world: e.map_or(0, |e| e.world.0),
+            }
+        }));
+    }
+
+    /// Applies what scripts asked for and logs what they printed.
+    fn apply_script_actions(&mut self, now_us: u64, out: &mut Out) {
+        let Some(s) = self.scripts.as_mut() else { return };
+        let (actions, log) = (s.take_actions(), s.take_log());
+        for line in log {
+            tracing::info!(target: "script", "{line}");
+        }
+        for a in actions {
+            match a {
+                Action::Kick { id, reason } => {
+                    if !self.kick(PlayerId(id), &reason, now_us, out) {
+                        tracing::warn!(target: "script", player = id, "kick: no such player");
+                    }
+                }
+                Action::SetTime { minutes } => self.set_world_time(minutes, now_us),
+                Action::SetWeather { weather } => match config::weather_hash(&weather) {
+                    Ok(hash) => self.set_weather(hash),
+                    Err(e) => tracing::warn!(target: "script", "setWeather: {e}"),
+                },
+            }
+        }
+    }
+
+    /// Removes a player with a Bye. `false` when there is no such player.
+    pub fn kick(&mut self, id: PlayerId, reason: &str, now_us: u64, out: &mut Out) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        tracing::info!(player = id.0, name = p.name, reason, "kicked");
+        if let Ok(b) = p.conn.build_detached(Message::Bye { reason: leave_reason::KICKED }, 1).encode() {
+            out.push((p.addr, b));
+        }
+        self.leave(id, leave_reason::KICKED, now_us);
+        true
+    }
+
+    /// Sets the world clock and tells every player.
+    pub fn set_world_time(&mut self, minutes: u16, now_us: u64) {
+        self.clock_minutes = minutes % (24 * 60);
+        self.clock_base_us = Some(now_us);
+        self.last_world_time_us = now_us;
+        let ev = Event::WorldTime { minutes: self.clock_minutes, ms_per_minute: self.cfg.world.ms_per_minute };
+        for p in self.players.values_mut() {
+            queue(p, &ev);
+        }
+    }
+
+    /// Sets the weather hash (0: leave each game's own) and tells every player.
+    pub fn set_weather(&mut self, hash: u32) {
+        self.weather = hash;
+        for p in self.players.values_mut() {
+            queue(p, &Event::Weather { kind: hash });
+        }
+    }
+
+    /// One line typed at the server console. Built in: `players`, `kick <id> [reason]`,
+    /// `start|stop|restart <resource>`, `resources`; anything else goes to the commands resources
+    /// registered. Returns the datagrams to send and the lines to print.
+    pub fn console(&mut self, line: &str, now_us: u64) -> (Out, Vec<String>) {
+        let mut out = Out::new();
+        let mut say = Vec::new();
+        let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+        let Some((cmd, args)) = words.split_first() else { return (out, say) };
+        match (cmd.as_str(), args) {
+            ("players", _) => {
+                if self.players.is_empty() {
+                    say.push("no players".into());
+                }
+                for p in self.players.values() {
+                    let health = p.vitals.map_or("-".into(), |v| format!("{}/{}", v.health, v.max));
+                    say.push(format!("{} {} ({}) health {health}", p.id.0, p.name, p.addr));
+                }
+            }
+            ("kick", [id, reason @ ..]) => match id.parse::<u16>() {
+                Ok(id) if self.kick(PlayerId(id), &reason.join(" "), now_us, &mut out) => say.push(format!("kicked {id}")),
+                _ => say.push(format!("no player {id}")),
+            },
+            ("resources", _) => match &self.scripts {
+                Some(s) => say.push(format!("running: {}", s.resources().collect::<Vec<_>>().join(", "))),
+                None => say.push("scripting is off".into()),
+            },
+            ("start" | "restart", [name]) => {
+                if self.scripts.is_none() {
+                    say.push("scripting is off".into());
+                    return (out, say);
+                }
+                let Some(dir) = self.resource_dir.clone() else {
+                    say.push("no resource folder is set".into());
+                    return (out, say);
+                };
+                self.sync_script_view();
+                match self.scripts.as_mut().expect("checked").load_dir(&dir, name) {
+                    Ok(()) => say.push(format!("started {name}")),
+                    Err(e) => say.push(format!("start failed: {e}")),
+                }
+            }
+            ("stop", [name]) => {
+                if self.scripts.as_mut().is_some_and(|s| s.stop(name)) {
+                    say.push(format!("stopped {name}"));
+                } else {
+                    say.push(format!("{name} is not running"));
+                }
+            }
+            _ => {
+                let handled = self.scripts.as_mut().is_some_and(|s| s.command(cmd, args));
+                if !handled {
+                    say.push("commands: players, kick <id> [reason], resources, start|stop|restart <resource>, quit; and those resources add".into());
+                }
+            }
+        }
+        self.apply_script_actions(now_us, &mut out);
+        self.flush_kicks(now_us, &mut out);
+        self.count_out(&out);
+        (out, say)
     }
 
     /// Says Bye to everyone and forgets them (server shutdown).
@@ -590,6 +773,11 @@ impl Server {
             let changes = self.registry.migrate_orphans(self.cfg.network.interest_radius);
             self.apply_changes(&changes);
         }
+
+        if let Some(s) = self.scripts.as_mut() {
+            s.tick(now_us);
+        }
+        self.apply_script_actions(now_us, &mut out);
 
         self.update_interest();
         self.send_snapshots(now_us, &mut out);

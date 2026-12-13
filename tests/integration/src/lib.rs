@@ -135,6 +135,15 @@ impl Sim {
         }
     }
 
+    /// Types a line at the server console; returns what it printed.
+    pub fn console(&mut self, line: &str) -> Vec<String> {
+        let (out, say) = self.server.console(line, self.now_us);
+        for (to, b) in out {
+            self.send(to, Some(to), b);
+        }
+        say
+    }
+
     /// Cuts a client off without a Bye (a crashed game).
     pub fn crash(&mut self, i: usize) {
         self.clients[i].connected = false;

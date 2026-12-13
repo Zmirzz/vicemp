@@ -1,0 +1,2 @@
+description = "Example: join/leave/death messages, spawn protection, and time and weather commands"
+main = "server.lua"

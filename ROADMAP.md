@@ -83,6 +83,15 @@ Server resources (manifest, start/stop, events), scripting runtime chosen betwee
 Luau (RESEARCH.md §7), permissions and per-resource CPU/memory limits, server-side first.
 Client scripts only sandboxed, never native.
 
+- [x] Runtime chosen: Luau (ARCHITECTURE.md D8); `crates/scripting`
+- [x] Resources with a manifest, started from `server.toml`, started and stopped from the console
+- [x] Per-resource memory cap and per-call time budget; sandbox with no file, process or network
+- [x] Events (join, leave, death, hit with veto), world reads, kick, time, weather, timers, console
+      commands; `docs/scripting.md`; tested with the real server and simulated players
+- [ ] Cross-resource events, permissions per resource
+- [ ] Anything shown to players (chat, messages): needs a verified way to draw text in the game
+- [ ] Client scripts (sandboxed, never native)
+
 ## Phase 4: hardening
 
 Encryption and authenticated sessions (Noise or similar); plausibility checks over time;

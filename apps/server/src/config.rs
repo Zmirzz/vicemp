@@ -11,6 +11,7 @@ pub struct Config {
     pub network: NetworkSection,
     pub world: WorldSection,
     pub combat: CombatSection,
+    pub resources: ResourcesSection,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -73,6 +74,26 @@ pub struct CombatSection {
     pub max_damage_per_hit: u16,
     /// Hits accepted per second from one player (a burst of this many is allowed).
     pub max_hits_per_second: u32,
+}
+
+/// Server scripts (Luau resources, `docs/scripting.md`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ResourcesSection {
+    /// Folder holding one folder per resource, relative to the config file.
+    pub dir: String,
+    /// Resources started with the server, in this order.
+    pub start: Vec<String>,
+    /// Most memory one resource may use, MiB.
+    pub memory_mb: u32,
+    /// Longest one call into a script may run, milliseconds.
+    pub call_budget_ms: u32,
+}
+
+impl Default for ResourcesSection {
+    fn default() -> Self {
+        Self { dir: "resources".into(), start: Vec::new(), memory_mb: 64, call_budget_ms: 50 }
+    }
 }
 
 impl Default for CombatSection {
@@ -152,6 +173,12 @@ impl Config {
         }
         if self.combat.max_damage_per_hit == 0 || self.combat.max_hits_per_second == 0 {
             return Err("combat.max_damage_per_hit and combat.max_hits_per_second must be positive".into());
+        }
+        if !(1..=4096).contains(&self.resources.memory_mb) || !(1..=10_000).contains(&self.resources.call_budget_ms) {
+            return Err("resources.memory_mb must be 1..=4096 and resources.call_budget_ms 1..=10000".into());
+        }
+        if let Some(bad) = self.resources.start.iter().find(|n| !vicemp_scripting::valid_resource_name(n)) {
+            return Err(format!("resources.start: {bad:?} is not a resource name"));
         }
         self.start_minutes()?;
         self.weather()?;

@@ -167,9 +167,10 @@ verified capabilities only is incompatible with importing 8000 lines of unverifi
   migration. ViceMP's owner/orphan-migration model follows this.
 - **FiveM**: OneSync entity ownership and migration, state bags, resource manifests. Its licence
   forbids reuse; only ideas.
-- **Scripting [open]**: Lua 5.4 (mlua) vs Luau (sandboxing and resource limits built in, typed).
-  Luau's interrupt callback and sandbox are a better fit for "scripts run with resource limits",
-  but the decision waits for Phase 3 when there is an API to expose.
+- **Scripting [decided 2026-12-13: Luau]**: Lua 5.4 (mlua) vs Luau (sandboxing and resource limits
+  built in, typed). Luau's interrupt callback and sandbox fit "scripts run with resource limits";
+  ARCHITECTURE.md D8. Found while testing: mlua's Luau state has a `require` that loads files, so
+  ViceMP removes it before sandboxing.
 
 ## 8. Feasibility
 

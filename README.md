@@ -38,6 +38,7 @@ pushes to `main` that change the site or workflow deploy automatically.
 | [UPSTREAM.md](UPSTREAM.md) | Adapted code and attribution |
 | [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) | How to contribute |
 | [docs/protocol/wire-v2.md](docs/protocol/wire-v2.md) | Wire protocol |
+| [docs/scripting.md](docs/scripting.md) | Server scripting (Luau resources) |
 
 ## Licence
 

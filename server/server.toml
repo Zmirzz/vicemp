@@ -37,3 +37,11 @@ pvp = true
 max_range = 300.0
 max_damage_per_hit = 200
 max_hits_per_second = 20
+
+[resources]
+# Server scripts: one folder per resource under `dir` (relative to this file), each with a
+# resource.toml and a Luau script. See docs/scripting.md. Scripts run only on the server.
+dir = "resources"
+start = []
+memory_mb = 64
+call_budget_ms = 50

@@ -38,6 +38,8 @@ From **ScriptHook VI** (GPL-3.0-or-later), commit `013488cf5df54dd37fa4eea86fb6b
 | Component | Licence | Source | How |
 |-----------|---------|--------|-----|
 | ScriptHook VI core (`ScriptHookVI.dll`, `shvi_crash.exe`) | GPL-3.0-or-later | [modpapi/scripthook-vi](https://github.com/modpapi/scripthook-vi) @ `013488cf5df54dd37fa4eea86fb6bb32750ad223` | `scripts/build-scripthook.ps1`; sample plugins and script runtimes not built into the bundle |
+| mlua (`crates/scripting`) | MIT | crates.io `mlua` 0.11 | Rust bindings to Luau; a normal dependency, unmodified |
+| Luau (built by mlua) | MIT | `luau-src`, through mlua | The scripting language and VM, compiled from source by mlua's build; unmodified |
 | ScriptHook VI NativeDB (`shvi\natives\1794606036.json`) | CC BY 4.0 | same commit, `nativedb/` | Attribution: "GTA VI NativeDB from ScriptHook VI". **Modified by ViceMP**: the default table plus twelve unchanged entries (`DOES_ENTITY_EXIST`, `SET_ENTITY_AS_MISSION_ENTITY`, `DELETE_PED`, `GET_ENTITY_HEADING`, `SET_ENTITY_HEADING`, `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`, and the getters `IS_PED_SHOOTING`, `IS_PED_IN_MELEE_COMBAT`, `IS_PED_RUNNING`, `IS_PED_SPRINTING`, `IS_PED_JUMPING`, `IS_PED_RELOADING`) copied from `nativedb/db/1794606036/native_table_full.json` of the same commit by `scripts/build-scripthook.ps1`, as CC BY 4.0 requires noting; `shvi\SOURCE.txt` says so too. The native names are strings from the game; the licence grants nothing over them |
 | MinHook, Dear ImGui, Zydis, Zycore (linked into ScriptHook VI) | BSD-2-Clause, MIT, MIT, MIT | commits pinned in ScriptHook VI's `CMakeLists.txt` | Fetched by its build; licences shipped in `shvi\licenses\` |
 

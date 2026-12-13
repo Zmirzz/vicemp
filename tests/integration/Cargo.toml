@@ -13,6 +13,7 @@ vicemp-client-core.workspace = true
 vicemp-game-api.workspace = true
 vicemp-game-api-mock.workspace = true
 vicemp-server.workspace = true
+vicemp-scripting.workspace = true
 
 [lints]
 workspace = true

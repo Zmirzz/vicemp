@@ -1,14 +1,15 @@
 //! `vicemp-server [--config server.toml]`: the headless dedicated server.
 //!
-//! Needs no game files, GPU or display. One UDP socket, one thread for the simulation, one for
-//! reading `quit` from the console. Logs go to stderr (`RUST_LOG=debug` for more).
+//! Needs no game files, GPU or display. One UDP socket, one thread for the simulation and scripts,
+//! one reading console commands. Logs go to stderr (`RUST_LOG=debug` for more).
 
 use std::io::BufRead;
 use std::net::UdpSocket;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use vicemp_scripting::{Limits, ScriptHost};
 use vicemp_server::{Config, Server};
 
 const METRICS_EVERY: Duration = Duration::from_secs(30);
@@ -24,7 +25,7 @@ fn main() {
     }
 }
 
-fn load_config() -> Result<Config, String> {
+fn load_config() -> Result<(Config, PathBuf), String> {
     let mut args = std::env::args().skip(1);
     let mut path = None;
     while let Some(a) = args.next() {
@@ -42,21 +43,57 @@ fn load_config() -> Result<Config, String> {
         }
     }
     let path = path.unwrap_or_else(|| "server.toml".into());
+    let base = Path::new(&path).parent().map(Path::to_path_buf).unwrap_or_default();
     match std::fs::read_to_string(&path) {
         Ok(text) => {
             tracing::info!(path, "config loaded");
-            Config::parse(&text).map_err(|e| format!("{path}: {e}"))
+            Ok((Config::parse(&text).map_err(|e| format!("{path}: {e}"))?, base))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             tracing::warn!(path, "no config file; using defaults");
-            Ok(Config::default())
+            Ok((Config::default(), base))
         }
         Err(e) => Err(format!("{path}: {e}")),
     }
 }
 
+/// Starts the resources `[resources]` lists. One that fails to start is logged and skipped.
+fn start_scripts(server: &mut Server, cfg: &Config, base: &Path) {
+    let r = &cfg.resources;
+    let dir = base.join(&r.dir);
+    let mut host = ScriptHost::new(Limits {
+        memory_bytes: r.memory_mb as usize * 1024 * 1024,
+        call_budget: Duration::from_millis(r.call_budget_ms as u64),
+    });
+    for name in &r.start {
+        match host.load_dir(&dir, name) {
+            Ok(()) => tracing::info!(resource = name, "resource started"),
+            Err(e) => tracing::error!(resource = name, "resource not started: {e}"),
+        }
+    }
+    server.set_scripts(host, Some(dir));
+}
+
+/// Reads console lines on their own thread. End of input (a service, or stdin from /dev/null)
+/// leaves the server running.
+fn console() -> Result<Receiver<String>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("console".into())
+        .spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rx)
+}
+
 fn run() -> Result<(), String> {
-    let cfg = load_config()?;
+    let (cfg, base) = load_config()?;
     let socket = UdpSocket::bind(cfg.server.bind).map_err(|e| format!("bind {}: {e}", cfg.server.bind))?;
     let tick = Duration::from_secs(1) / cfg.server.tick_rate as u32;
     tracing::info!(
@@ -68,36 +105,30 @@ fn run() -> Result<(), String> {
         "vicemp-server {} running",
         env!("CARGO_PKG_VERSION")
     );
-    let mut server = Server::new(cfg)?;
-
-    let quit = Arc::new(AtomicBool::new(false));
-    {
-        let quit = quit.clone();
-        std::thread::Builder::new()
-            .name("console".into())
-            .spawn(move || {
-                // End of input (a service, or stdin from /dev/null) leaves the server running.
-                for line in std::io::stdin().lock().lines() {
-                    match line.as_deref().map(str::trim) {
-                        Ok("quit") | Ok("exit") => {
-                            quit.store(true, Ordering::Relaxed);
-                            return;
-                        }
-                        Ok("") => {}
-                        Ok(_) => tracing::info!("commands: quit"),
-                        Err(_) => return,
-                    }
-                }
-            })
-            .map_err(|e| e.to_string())?;
-    }
+    let mut server = Server::new(cfg.clone())?;
+    start_scripts(&mut server, &cfg, &base);
+    let console = console()?;
 
     let epoch = Instant::now();
     let now_us = || epoch.elapsed().as_micros() as u64;
     let mut next_tick = Instant::now();
     let mut last_metrics = Instant::now();
     let mut buf = [0u8; 2048];
-    while !quit.load(Ordering::Relaxed) {
+    'run: loop {
+        // A closed console (no stdin) ends the loop like an empty one; the server runs on.
+        while let Ok(line) = console.try_recv() {
+            match line.trim() {
+                "quit" | "exit" => break 'run,
+                "" => {}
+                line => {
+                    let (out, say) = server.console(line, now_us());
+                    send_all(&socket, out);
+                    for l in say {
+                        println!("{l}");
+                    }
+                }
+            }
+        }
         let wait = next_tick.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
         socket.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
         match socket.recv_from(&mut buf) {
