@@ -1,0 +1,19 @@
+[package]
+name = "vicemp-client-core"
+description = "ViceMP client session (sans-IO): joining, clock sync, state upload, remote entity lifecycle through GameApi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vicemp-protocol.workspace = true
+vicemp-transport.workspace = true
+vicemp-game-api.workspace = true
+
+[dev-dependencies]
+vicemp-game-api-mock.workspace = true
+
+[lints]
+workspace = true
