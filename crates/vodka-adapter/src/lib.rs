@@ -11,7 +11,7 @@
 //! writing transforms and the game-thread tick have candidate implementations in ReVIvedMP and
 //! VIper, but none has been reproduced under Vodka by this project yet (ROADMAP.md Phase 2).
 
-mod pe;
+pub mod pe;
 
 pub use pe::{PeIdentity, parse_image_name, parse_pe_identity};
 

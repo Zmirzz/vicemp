@@ -398,6 +398,9 @@ name = "vicemp-client"
 version = "0.1.0"
 dependencies = [
  "vicemp-game-api",
+ "vicemp-protocol",
+ "vicemp-server",
+ "vicemp-transport",
  "vicemp-vodka-adapter",
  "windows-sys",
 ]

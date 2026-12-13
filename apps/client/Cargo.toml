@@ -16,6 +16,11 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 vicemp-game-api.workspace = true
 vicemp-vodka-adapter.workspace = true
+vicemp-protocol.workspace = true
+vicemp-transport.workspace = true
+
+[dev-dependencies]
+vicemp-server.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

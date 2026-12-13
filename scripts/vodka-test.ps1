@@ -4,6 +4,8 @@
 #
 #   scripts\vodka-test.cmd            start the game
 #   scripts\vodka-test.cmd -DryRun    print what would run, start nothing
+#   scripts\vodka-test.cmd -Probe 192.168.0.10:7788   the plugin joins that server once, logs
+#                                      the answer to vicemp.log and leaves (VICEMP_PROBE)
 #
 # vodka.exe, the game folder and the launch options (console, resolution, DLC, graphics, pad)
 # come from portable\launch.json once imported (scripts\import-settings.cmd), else they are
@@ -18,7 +20,7 @@
 #                        it would use a bindings.ini beside vodka.exe
 # Not applied: the MFG unlocker (the launcher writes a file beside vodka.exe for it).
 [CmdletBinding()]
-param([switch]$DryRun, [string]$Portable)
+param([switch]$DryRun, [string]$Portable, [string]$Probe)
 
 $ErrorActionPreference = 'Stop'
 function Fail([string]$msg) { Write-Host "vodka-test: $msg" -ForegroundColor Red; exit 1 }
@@ -88,6 +90,7 @@ $envs.LARP_XESS_PATH = (RuntimeDir 'xess' 'libxess.dll', 'libxess_fg.dll'), (Joi
 $streamline = RuntimeDir 'streamline' 'sl.interposer.dll'
 if ($streamline) { $envs.LARP_STREAMLINE_DIR = $streamline }
 $envs.LARP_MNK_BINDINGS = $bindings
+if ($Probe) { $envs.VICEMP_PROBE = $Probe }
 $theme = if ($cfg -and $cfg.theme) { $cfg.theme } else { $null }
 $themeParts = @(Opt $theme 'preset' 'zinc')
 if ($theme -and $theme.colors) { foreach ($p in $theme.colors.PSObject.Properties) { $themeParts += "$($p.Name)=$($p.Value)" } }
@@ -169,7 +172,7 @@ Write-Host "Command:    vodka.exe $($argv -join ' ')"
 foreach ($k in $envs.Keys) { Write-Host ("  {0}={1}" -f $k, $envs[$k]) }
 if ($DryRun) { Write-Host 'Dry run: nothing started, nothing written.'; exit 0 }
 
-foreach ($k in $managed) { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+foreach ($k in $managed + 'VICEMP_PROBE') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
 foreach ($k in $envs.Keys) { Set-Item -LiteralPath "Env:$k" -Value $envs[$k] }
 Write-Host "Starting. The plugin log is $(Join-Path $mods 'vicemp.log')"
 $quoted = $argv | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }

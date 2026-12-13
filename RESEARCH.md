@@ -76,9 +76,11 @@ Not used: any leaked source, game files, SDK binaries or keys.
 - **[fact]** `crates/larp-hle/src/modules/net.rs`: the title's Winsock/WinHTTP imports reach
   loopback only; connects and sends elsewhere fail with `WSAENETUNREACH`; binds to all interfaces
   are narrowed to loopback; "the rest of both DLLs is the host's own".
-- **[assumption]** A plugin's own sockets (it links the real `ws2_32.dll` itself, not through
-  the title's import table) are not filtered. ReVIvedMP relies on this. **Must be confirmed**
-  under Vodka in Phase 2 before anything else.
+- **[fact, 2026-12-13]** A plugin's own sockets (it links the real `ws2_32.dll` itself, not
+  through the title's import table) are not filtered: under Vodka 0.7.0, `vicemp.dll` joined a
+  ViceMP server at this PC's network address (192.168.0.31, not loopback), which Vodka's filter
+  refuses to the title (COMPATIBILITY.md §5). Not yet shown: reaching another machine (firewall,
+  NAT); that waits for a second player.
 
 ### 3.4 Saves and settings
 

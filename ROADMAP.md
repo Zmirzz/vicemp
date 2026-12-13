@@ -29,7 +29,8 @@ multiplayer without an isolated data folder.
 
 1. Run `vicemp.dll` under Vodka v0.7.0 with build 1.0.2.1; confirm it loads, finds the image and
    logs the build. Confirm Vodka's own features still work.
-2. Confirm a plugin socket reaches a server on another machine (RESEARCH.md §3.3 assumption).
+2. Confirm a plugin socket reaches a server on another machine (RESEARCH.md §3.3). **Done on one
+   PC** (a non-loopback address of the same machine, 2026-12-13); another machine still to do.
 3. Find a game-thread tick that does not conflict with Vodka (§3.2): either a site Vodka does
    not hook, verified once-per-frame, or a hook-chaining agreement with Vodka upstream.
 4. Investigate a native-call host as a Vodka plugin (RESEARCH.md §5). Prefer named, checkable

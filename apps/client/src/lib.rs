@@ -13,6 +13,7 @@
 //! `apps/larp/src/mods.rs`), so `DllMain` runs under the loader lock: it only starts a thread.
 
 pub mod log;
+pub mod probe;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -88,7 +89,30 @@ pub fn plugin_main(log: &log::Log) {
         log.line("multiplayer session not started: saves are not isolated");
         return;
     }
+    if let Some(server) = std::env::var("VICEMP_PROBE").ok().filter(|s| !s.trim().is_empty()) {
+        run_probe(log, server.trim(), &image.module_name);
+    }
     log.line("multiplayer session not started: no verified game-thread tick under Vodka yet (see COMPATIBILITY.md)");
+}
+
+/// `VICEMP_PROBE=host:port`: join that server, log its answer, leave (see [`probe`]).
+fn run_probe(log: &log::Log, server: &str, image_name: &str) {
+    let build = vicemp_vodka_adapter::pe::parse_image_name(image_name)
+        .and_then(|hex| vicemp_protocol::parse_build_id(&hex))
+        .unwrap_or([0; 8]);
+    log.line(&format!("network probe: asking {server} (client {:?})", probe::client_version()));
+    match probe::probe(server, "vicemp-probe", build, probe::PROBE_TIMEOUT) {
+        Ok((addr, probe::Outcome::Joined { player, session, max_players })) => log.line(&format!(
+            "network probe: {addr} answered: joined as player {player} of {max_players} (session {session:#010x}), then left"
+        )),
+        Ok((addr, probe::Outcome::PasswordRequired)) => {
+            log.line(&format!("network probe: {addr} answered: it wants a password (reachable)"))
+        }
+        Ok((addr, probe::Outcome::Refused { reason, text })) => {
+            log.line(&format!("network probe: {addr} answered: refused ({reason}: {text}) (reachable)"))
+        }
+        Err(e) => log.line(&format!("network probe: failed: {e}")),
+    }
 }
 
 #[cfg(test)]
