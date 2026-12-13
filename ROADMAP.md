@@ -37,15 +37,17 @@ multiplayer without an isolated data folder.
    VI's tick after the outermost `script_call`, used as a ScriptHook VI plugin (bundled, D10).
    **Seen running in the world under Vodka 2026-12-13** (COMPATIBILITY.md §5), not once per
    frame and not on the menu. Built: `vicemp.dll` as a ScriptHook VI plugin whose tick only
-   counts (`crates/scripthook`); next, run it in the game.
+   counts (`crates/scripthook`); **seen running in the game 2026-12-13** (COMPATIBILITY.md §5).
 4. Investigate a native-call host as a Vodka plugin (RESEARCH.md §5). Prefer named, checkable
    natives over raw addresses. **Chosen**: ScriptHook VI (D10); natives by name, each checked
    with `native_exists` at load (`crates/scripthook/src/natives.rs`).
 5. Verify, one at a time: read local player position/rotation; create a remote ped; move it;
-   delete it. Each becomes a `Capability` only with a reproducible test. **Built, not run**: the
-   opt-in experiment `vodka-test.cmd -ReadPlayer` reads `PLAYER_PED_ID`, `GET_ENTITY_COORDS` and
-   `GET_ENTITY_ROTATION` every 30th tick (after the first 600) and logs them raw. Rotation units
-   and axis order on GTA VI are unverified, so no quaternion and no `ReadLocalPlayer` yet. The rest
+   delete it. Each becomes a `Capability` only with a reproducible test. **Position read seen in
+   the game 2026-12-13** (COMPATIBILITY.md §5): the opt-in experiment `vodka-test.cmd -ReadPlayer`
+   reads `PLAYER_PED_ID`, `GET_ENTITY_COORDS` and `GET_ENTITY_ROTATION` every 30th tick (after
+   the first 600) and logs them raw; 107 reads, positions follow play. Rotation z stayed within
+   ±π (looks like radians), but units, axis order and sign are not checked against the facing,
+   so no quaternion and no `ReadLocalPlayer` yet. The rest
    of step 5 is planned in RESEARCH.md §10 (fibers and owner ticks for create and delete, the
    recorded `SET_ENTITY_COORDS` hazards, no native-lock recovery under Vodka).
 
