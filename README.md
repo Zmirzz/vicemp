@@ -1,5 +1,7 @@
 # ViceMP
 
+![ViceMP project banner](docs/branding/banner.png)
+
 ViceMP is an open-source multiplayer platform in development for Windows. It includes a
 dedicated server, a client plugin for the [Vodka](https://github.com/skuza-oss/vodka)
 compatibility layer, and a documented wire protocol.
