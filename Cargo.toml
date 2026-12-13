@@ -12,6 +12,7 @@ members = [
     "apps/server",
     "apps/client",
     "tools/bot",
+    "crates/scripting",
     "tests/integration",
 ]
 
@@ -24,6 +25,7 @@ publish = false
 
 [workspace.dependencies]
 vicemp-protocol = { path = "crates/protocol" }
+vicemp-scripting = { path = "crates/scripting" }
 vicemp-transport = { path = "crates/transport" }
 vicemp-entities = { path = "crates/entities" }
 vicemp-game-api = { path = "crates/game-api" }
