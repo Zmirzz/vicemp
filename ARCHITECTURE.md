@@ -20,6 +20,7 @@ written; **[open]** not decided.
 | D7 | **Std UDP, no Tokio** in the server for now. | One socket, one loop; Tokio adds nothing until there is concurrent I/O (HTTP query, master server). Revisit then. |
 | D8 | **Scripting deferred** (Lua 5.4 vs Luau undecided). | No gameplay surface to script until Phase 2 is proven. RESEARCH.md §7. |
 | D9 | **Portable, and never touch an existing setup.** ViceMP keeps its own settings, saves, cache, mods and (later) launcher under its own folder (`portable\`), and never writes to a player's Vodka data, cache, mods folder or launcher settings. Reading them (to find `vodka.exe` and the game, or to import settings by copying when the player asks) is the most it does. | A working Vodka setup is hard for players to get right; ViceMP must not be able to break their singleplayer saves or settings. RESEARCH.md §3.4. |
+| D10 | **The game side goes through ScriptHook VI, bundled.** ViceMP hooks no game code itself: the frame tick and native calls come from ScriptHook VI's plugin ABI (`tick_register`, natives by name). ViceMP builds ScriptHook VI unmodified from a pinned commit and ships it in its portable `mods` folder. | Vodka cannot share a hook site, and a second hook on `script_call` would clash with players who run ScriptHook VI. Its thread pinning is verified in game (under another layer). Pinning one version means everyone runs what was tested. RESEARCH.md §9; not yet run under Vodka. |
 
 ## 2. Components
 

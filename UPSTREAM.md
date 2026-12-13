@@ -25,6 +25,19 @@ From **Vodka** (GPL-3.0-or-later), commit `ad61e45734ef790fe2de3f16e425eb566e48f
 |-------------|--------|--------------|
 | `scripts/vodka-test.ps1` | `launcher/src-tauri/src/process.rs` `prepare_command` | Re-expressed in PowerShell: same command and `LARP_*` variables for Play, with data, cache, mods and keybinds pointed at ViceMP's portable folder; MFG unlocker left out |
 
+## Bundled components (built from source, unmodified)
+
+| Component | Licence | Source | How |
+|-----------|---------|--------|-----|
+| ScriptHook VI core (`ScriptHookVI.dll`, `shvi_crash.exe`) | GPL-3.0-or-later | [modpapi/scripthook-vi](https://github.com/modpapi/scripthook-vi) @ `013488cf5df54dd37fa4eea86fb6bb32750ad223` | `scripts/build-scripthook.ps1`; sample plugins and script runtimes not built into the bundle |
+| ScriptHook VI NativeDB (`shvi\natives\1794606036.json`) | CC BY 4.0 | same commit, `nativedb/` | Attribution: "GTA VI NativeDB from ScriptHook VI". The native names are strings from the game; the licence grants nothing over them |
+| MinHook, Dear ImGui, Zydis, Zycore (linked into ScriptHook VI) | BSD-2-Clause, MIT, MIT, MIT | commits pinned in ScriptHook VI's `CMakeLists.txt` | Fetched by its build; licences shipped in `shvi\licenses\` |
+
+Not in git: the build output lives in `target\scripthook-vi\` and is copied into the portable
+folder. Anyone who ships the bundle must offer the source of the same commit (GPL-3.0 §6);
+`shvi\SOURCE.txt` names it. Builds are not bit-for-bit reproducible (two builds here differed in
+hash), so the hashes identify one build, not the source.
+
 ## Facts taken from other projects (no code)
 
 | Fact | Source |
@@ -38,7 +51,7 @@ These are recorded in `crates/game-api/src/builds.rs` and `RESEARCH.md`.
 ## References only (no code, no data)
 
 open.mp `2b4a69dd`, mtasa-blue `c68c079a`, FiveM `38533233` (whose licence forbids reuse),
-ScriptHook VI `013488cf`, 4PlayersCoop `2c2bd785`, larpcity/larp `302350cd`.
+4PlayersCoop `2c2bd785`, larpcity/larp `302350cd`.
 
 ## Rules for adding upstream code
 

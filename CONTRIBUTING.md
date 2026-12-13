@@ -24,6 +24,7 @@ never into the Vodka launcher's folder).
 
 ```bat
 cargo build --release -p vicemp-client
+scripts\build-scripthook.cmd            (once: build the bundled ScriptHook VI)
 scripts\import-settings.cmd              (optional, once: copy your Vodka settings in)
 scripts\vodka-test.cmd -DryRun           (show what would run)
 scripts\vodka-test.cmd                   (start the game)
@@ -37,6 +38,14 @@ slow first run). `-From LarpCity -LarpCityRoot <your Larp folder>` imports a Lar
 imported, its format differs. Your files are only read, saves are never imported, earlier
 imports are kept unless you pass `-Force`, and `-DryRun` shows what would be copied.
 
+**ScriptHook VI** (RESEARCH.md §9) is bundled: `scripts/build-scripthook.ps1` clones it at the
+pinned commit, refuses a modified checkout, builds it with Visual Studio 2022/2026 or its Build
+Tools (MSVC, MASM, CMake, Ninja), runs its tests and assembles `target\scripthook-vi\bundle`:
+`ScriptHookVI.dll`, `shvi\shvi_crash.exe`, the NativeDB for build 1794606036, every licence the
+binaries need and `shvi\SOURCE.txt` (commit, hashes). Its sample plugins are left out. The test
+launcher copies the bundle into `portable\mods`; `-NoScriptHook` runs without it. A
+`ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
+
 **The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play
 does (same command and options, mirrored from Vodka v0.7.0 `launcher/src-tauri/src/process.rs`),
 with options from `portable\launch.json`, else read from the Vodka launcher's settings. It
@@ -46,7 +55,7 @@ always sets, overriding your environment:
 |----------|--------|-------|
 | `LARP_DATA_DIR` | `portable\data` | test saves (none at first) and Vodka `settings.ini` |
 | `LARP_CACHE_DIR` | `portable\cache` | shader and image cache; rebuilt on the first run unless imported |
-| `LARP_MODS_DIR` | `portable\mods` | `vicemp.dll` (copied there) and `vicemp.log` |
+| `LARP_MODS_DIR` | `portable\mods` | `vicemp.dll` and the ScriptHook VI bundle (copied there), `vicemp.log`, `shvi\shvi.log` |
 | `LARP_MNK_BINDINGS` | `portable\bindings.ini` | keybinds; Vodka writes defaults if missing and saves rebinds here |
 
 Not applied in test runs: the MFG unlocker (the Vodka launcher writes a file beside `vodka.exe`

@@ -226,13 +226,14 @@ Read 2026-12-13 in ScriptHook VI at `013488cf5df54dd37fa4eea86fb6bb32750ad223` a
   (`joaat("Story000")`). ViceMP runs inside story mode, so this is a constraint, not a blocker.
 - **[fact]** Build: ScriptHook VI's profile is for TimeDateStamp 1794606036 (0x6AF783D4), the
   build ViceMP supports (§2).
-- **Proposal [open, needs a decision]**: ViceMP does not hook the tick itself. Its game side
+- **Decision**: ViceMP does not hook the tick itself. Its game side
   becomes a ScriptHook VI plugin: `tick_register` for the frame tick, natives by name, bound
   through ScriptHook VI's handler-id check, for capabilities (step 4). This avoids a second hook on
   `script_call` (which would conflict with any player who also runs ScriptHook VI), reuses an
   in-game-verified thread pinning, and is GPL-compatible (ViceMP is GPL-3.0-or-later).
-  ViceMP would not redistribute ScriptHook VI; the player installs it into ViceMP's portable
-  `mods` folder.
+  ViceMP bundles ScriptHook VI, built unmodified from the pinned commit
+  (`scripts/build-scripthook.ps1`, UPSTREAM.md), in its portable `mods` folder, so every
+  player runs the version ViceMP was tested with. **Decided 2026-12-13.**
 - **Experiment before any code depends on it [open]**: under `scripts/vodka-test.cmd`, with
   ScriptHook VI (no plugins) in `portable\mods`, check `shvi.log` for `(mods-folder start)`,
   `first tick` and the `script_call ... per tick` line, and check Vodka's own features (mouse aim,
