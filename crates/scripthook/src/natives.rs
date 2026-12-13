@@ -107,6 +107,21 @@ pub const SESSION_OPTIONAL_NATIVES: [&str; 8] = [
     "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS",
 ];
 
+/// Getters for what a ped is doing, each `BOOL f(Ped)` (two cells in, a bool out) by ScriptHook VI's
+/// full table (`nativedb/db/1794606036/native_table_full.json`, `natives_full.hpp`). All are named by
+/// code position only ("corroborated") and none has run in game; the session reads the local
+/// player's with them and counts what they report, so a session run shows which of them work.
+/// ScriptHook VI's `docs/TRAINER.md` notes `IS_PED_JUMPING` stayed 0 when its trainer tried to make
+/// the player jump, which the game does not allow freely. Paired with the protocol's action flags.
+pub const ACTION_NATIVES: [(&str, u16); 6] = [
+    ("IS_PED_SHOOTING", 1 << 2),
+    ("IS_PED_IN_MELEE_COMBAT", 1 << 3),
+    ("IS_PED_RUNNING", 1 << 4),
+    ("IS_PED_SPRINTING", 1 << 5),
+    ("IS_PED_JUMPING", 1 << 6),
+    ("IS_PED_RELOADING", 1 << 7),
+];
+
 /// Native calls, valid only inside a tick callback or script fiber (the host refuses them anywhere
 /// else).
 pub struct Natives<'a> {
@@ -219,6 +234,11 @@ impl<'a> Natives<'a> {
     /// (fleeing, fighting back). Named by code position only; not run in game yet.
     pub fn set_blocking_of_non_temporary_events(&self, e: EntityRef, on: bool) {
         self.call("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", &[e.lo, e.hi, on as u64]);
+    }
+
+    /// One of [`ACTION_NATIVES`] on `e`; `None` for a name not in that list.
+    pub fn ped_is(&self, name: &str, e: EntityRef) -> Option<bool> {
+        ACTION_NATIVES.iter().any(|(n, _)| *n == name).then(|| self.call(name, &[e.lo, e.hi])[0] as u8 != 0)
     }
 
     /// `DELETE_PED(&ped)`: deletes the ped if the running script owns it. Call it on an owner tick
@@ -367,5 +387,16 @@ mod tests {
         assert_eq!(tail[3], (engine_hash("SET_CLOCK_TIME"), vec![9, 30, 0, 0]));
         assert_eq!(tail[4], (engine_hash("SET_WEATHER_TYPE"), vec![0x614A_1F91, 1, 1, 0, 0, 0, 1]));
         assert_eq!(tail[5], (engine_hash("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS"), vec![5, 6, 1]));
+
+        REPLY.with(|r| *r.borrow_mut() = [0x100, 0, 0, 0]);
+        assert_eq!(n.ped_is("IS_PED_SHOOTING", e), Some(false), "only the low byte");
+        REPLY.with(|r| *r.borrow_mut() = [1, 0, 0, 0]);
+        assert_eq!(n.ped_is("IS_PED_JUMPING", e), Some(true));
+        assert_eq!(n.ped_is("DELETE_PED", e), None, "only the listed getters");
+        let calls = CALLS.with(|c| c.borrow().clone());
+        assert_eq!(calls.last().unwrap(), &(engine_hash("IS_PED_JUMPING"), vec![5, 6]));
+        for (_, bit) in ACTION_NATIVES {
+            assert_eq!(bit & vicemp_protocol::state_flags::ACTIONS, bit);
+        }
     }
 }

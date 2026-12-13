@@ -461,6 +461,7 @@ name = "vicemp-scripthook"
 version = "0.2.0"
 dependencies = [
  "vicemp-game-api",
+ "vicemp-protocol",
 ]
 
 [[package]]

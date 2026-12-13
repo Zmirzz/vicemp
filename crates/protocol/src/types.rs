@@ -72,7 +72,15 @@ pub mod state_flags {
     pub const PAUSED: u16 = 1 << 0;
     /// The entity is dead or destroyed in its owner's game.
     pub const DEAD: u16 = 1 << 1;
-    pub const ALL: u16 = PAUSED | DEAD;
+    /// What a player character is doing, as its owner's game reports it.
+    pub const SHOOTING: u16 = 1 << 2;
+    pub const MELEE: u16 = 1 << 3;
+    pub const RUNNING: u16 = 1 << 4;
+    pub const SPRINTING: u16 = 1 << 5;
+    pub const JUMPING: u16 = 1 << 6;
+    pub const RELOADING: u16 = 1 << 7;
+    pub const ACTIONS: u16 = SHOOTING | MELEE | RUNNING | SPRINTING | JUMPING | RELOADING;
+    pub const ALL: u16 = PAUSED | DEAD | ACTIONS;
 }
 
 /// The replicated state of one entity: what every client needs to place and move it.

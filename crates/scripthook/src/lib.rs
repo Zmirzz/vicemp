@@ -25,7 +25,8 @@ pub mod script;
 pub mod ticks;
 
 pub use natives::{
-    EntityRef, Natives, PLAYER_READ_NATIVES, SESSION_NATIVES, SESSION_OPTIONAL_NATIVES, SPAWN_PED_NATIVES, engine_hash,
+    ACTION_NATIVES, EntityRef, Natives, PLAYER_READ_NATIVES, SESSION_NATIVES, SESSION_OPTIONAL_NATIVES, SPAWN_PED_NATIVES,
+    engine_hash,
 };
 pub use sample::{PlayerReading, PlayerSample, PlayerSlot};
 pub use script::{Fiber, ScriptApi, model_key};

@@ -10,5 +10,8 @@ publish.workspace = true
 [dependencies]
 vicemp-game-api.workspace = true
 
+[dev-dependencies]
+vicemp-protocol.workspace = true
+
 [lints]
 workspace = true

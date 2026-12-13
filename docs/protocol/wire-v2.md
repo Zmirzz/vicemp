@@ -65,7 +65,9 @@ a fatal condition (`QueueFull`) and the server disconnects that player.
 f64×3 pos        world metres; |v| ≤ 1e6 each
 f32×4 rot        quaternion x,y,z,w; must be near unit length, renormalised on decode
 f32×3 vel        metres/second; |vel| ≤ 1000
-u16   flags      bit 0 PAUSED, bit 1 DEAD; unknown bits rejected
+u16   flags      bit 0 PAUSED, bit 1 DEAD; actions (the owner's game's report): bit 2 SHOOTING,
+                 bit 3 MELEE, bit 4 RUNNING, bit 5 SPRINTING, bit 6 JUMPING, bit 7 RELOADING;
+                 unknown bits rejected
 ```
 
 The coordinate frame is the game's world frame **as reported by the game adapter**. No adapter
@@ -123,7 +125,7 @@ A's character is not dead; `amount ≤ combat.max_damage_per_hit`; and A is with
 - `model`: opaque to the network layer; only a game adapter can interpret it.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
-Version history: 2 added events 8–11 (health and damage); 1 was the first.
+Version history: 2 added events 8–11 (health and damage) and the action flags; 1 was the first.
 
 ## Join handshake
 

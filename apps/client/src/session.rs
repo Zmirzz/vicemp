@@ -30,6 +30,12 @@
 //! - **Clock and weather**: `SET_CLOCK_TIME(h, m, 0, false)` and `SET_WEATHER_TYPE(hash, true, true,
 //!   false, 0.0, false, true)`, both as the trainer ran them in game.
 //!
+//! - **Actions**: the local player's shooting, melee, running, sprinting, jumping and reloading from
+//!   the getters in `vicemp_scripthook::ACTION_NATIVES` (code position only, never run in game), sent
+//!   as the transform's action flags. Each change is counted and the first of each kind is logged, so
+//!   a session run shows which getters report anything. Other games do not show them yet: no native
+//!   that makes a ped do these has been checked.
+//!
 //! Every native past create, move and delete is optional: [`PedOps`] answers `None` or `false` when
 //! it is not bound in the running build, and the matching capability is then left out.
 
@@ -64,6 +70,8 @@ pub struct Features {
     pub clock: bool,
     pub weather: bool,
     pub block_events: bool,
+    /// Action flag bits whose getter is bound.
+    pub actions: u16,
 }
 
 /// The ScriptHook VI calls the adapter makes, all in the session's script fiber.
@@ -93,6 +101,8 @@ pub trait PedOps {
     fn block_events(&mut self, e: Ref);
     fn set_clock(&mut self, hours: i32, minutes: i32);
     fn set_weather(&mut self, hash: u32);
+    /// The local player's action flags, for the bound getters only.
+    fn player_actions(&mut self) -> u16;
 }
 
 struct Ped {
@@ -110,6 +120,8 @@ pub struct Counts {
     pub create_failed: u32,
     pub moves: u32,
     pub turns: u32,
+    /// How often each action flag went on (bit order of `vicemp_scripthook::ACTION_NATIVES`).
+    pub actions: [u32; 6],
     pub deleted: u32,
     pub delete_failed: u32,
 }
@@ -121,6 +133,7 @@ pub struct ShviGame<P: PedOps> {
     next: u64,
     peds: BTreeMap<u64, Ped>,
     creation_off: bool,
+    last_actions: u16,
     pub counts: Counts,
     log: Vec<String>,
 }
@@ -129,7 +142,16 @@ const NOT_READY: i32 = -2;
 
 impl<P: PedOps> ShviGame<P> {
     pub fn new(ops: P) -> Self {
-        Self { ops, now_us: 0, next: 1, peds: BTreeMap::new(), creation_off: false, counts: Counts::default(), log: Vec::new() }
+        Self {
+            ops,
+            now_us: 0,
+            next: 1,
+            peds: BTreeMap::new(),
+            creation_off: false,
+            last_actions: 0,
+            counts: Counts::default(),
+            log: Vec::new(),
+        }
     }
 
     /// The session's clock for this poll (moves are rate-limited against it).
@@ -399,9 +421,30 @@ impl<P: PedOps> ShviGame<P> {
                     None => TransformState { pos, ..TransformState::default() },
                 };
                 let vitals = if f.health { self.ops.player_health().and_then(vitals) } else { None };
+                let mut transform = transform;
+                if f.actions != 0 {
+                    let now = self.ops.player_actions() & f.actions;
+                    self.count_actions(now);
+                    transform.flags |= now;
+                }
                 Ok(LocalPlayer { transform, model: 0, vitals })
             }
             _ => Err(GameError::NotReady),
+        }
+    }
+}
+
+impl<P: PedOps> ShviGame<P> {
+    fn count_actions(&mut self, now: u16) {
+        let rose = now & !self.last_actions;
+        self.last_actions = now;
+        for (i, (name, bit)) in vicemp_scripthook::ACTION_NATIVES.iter().enumerate() {
+            if rose & bit != 0 {
+                if self.counts.actions[i] == 0 {
+                    self.log.push(format!("{name} reported true for the first time"));
+                }
+                self.counts.actions[i] += 1;
+            }
         }
     }
 }
@@ -564,7 +607,8 @@ impl<P: PedOps> Runner<P> {
             let k = self.session.combat;
             let _ = out.send(ToNet::Log(format!(
                 "session: {:?}; rtt {} ms; remote peds {} (created {}, create failed {}, moves {}, turns {}, deleted {}, \
-                 delete failed {}); hits sent {}, damage taken {}, health reports {}, peds remade {}",
+                 delete failed {}); hits sent {}, damage taken {}, health reports {}, peds remade {}; actions \
+                 (shooting, melee, running, sprinting, jumping, reloading) went on {:?} times",
                 self.session.phase(),
                 self.session.rtt_us().map_or("-".to_string(), |r| format!("{:.0}", r as f64 / 1000.0)),
                 self.game.peds(),
@@ -577,7 +621,8 @@ impl<P: PedOps> Runner<P> {
                 k.hits_sent,
                 k.damage_taken,
                 k.vitals_sent,
-                k.recreated
+                k.recreated,
+                c.actions
             )));
         }
     }
@@ -612,6 +657,7 @@ mod tests {
         peds_health: std::collections::HashMap<Ref, (i32, i32)>,
         clock: Option<(i32, i32)>,
         weather: Option<u32>,
+        actions: u16,
     }
 
     impl PedOps for Fake {
@@ -684,10 +730,37 @@ mod tests {
         fn set_weather(&mut self, hash: u32) {
             self.weather = Some(hash);
         }
+        fn player_actions(&mut self) -> u16 {
+            self.actions
+        }
     }
 
-    const ALL: Features =
-        Features { health: true, heading_read: true, heading_write: true, clock: true, weather: true, block_events: true };
+    const ALL: Features = Features {
+        health: true,
+        heading_read: true,
+        heading_write: true,
+        clock: true,
+        weather: true,
+        block_events: true,
+        actions: vicemp_protocol::state_flags::ACTIONS,
+    };
+
+    #[test]
+    fn actions_are_sent_and_counted_once_per_start() {
+        use vicemp_protocol::state_flags::{JUMPING, RUNNING, SHOOTING};
+        let mut g = ShviGame::new(Fake { features: Features { actions: SHOOTING | RUNNING, ..ALL }, ..Fake::default() });
+        g.ops.pos = Some([0.0; 3]);
+        g.ops.actions = SHOOTING | JUMPING;
+        assert_eq!(g.read_local().unwrap().transform.flags, SHOOTING, "an unbound getter's bit is never sent");
+        g.read_local().unwrap();
+        g.ops.actions = 0;
+        g.read_local().unwrap();
+        g.ops.actions = SHOOTING | RUNNING;
+        g.read_local().unwrap();
+        assert_eq!(g.counts.actions, [2, 0, 1, 0, 0, 0]);
+        let log = g.take_log();
+        assert_eq!(log.len(), 2, "the first of each kind is logged: {log:?}");
+    }
 
     fn facing(x: f64, yaw: f32) -> TransformState {
         TransformState::with_yaw([x, 0.0, 5.0], yaw, [0.0; 3])

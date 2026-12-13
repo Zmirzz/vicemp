@@ -353,8 +353,9 @@ mod shvi_entry {
     use std::sync::OnceLock;
     use std::sync::atomic::Ordering;
     use vicemp_scripthook::{
-        ApiPrefix, EntityRef, Fiber, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SESSION_NATIVES, SHVI_E_ABI_MISMATCH,
-        SHVI_E_UNSUPPORTED, SHVI_OK, SPAWN_PED_NATIVES, ScriptApi, Shared, model_key, status_text, supported_build,
+        ACTION_NATIVES, ApiPrefix, EntityRef, Fiber, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SESSION_NATIVES,
+        SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED, SHVI_OK, SPAWN_PED_NATIVES, ScriptApi, Shared, model_key, status_text,
+        supported_build,
     };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
@@ -461,6 +462,7 @@ mod shvi_entry {
             clock: has("SET_CLOCK_TIME"),
             weather: has("SET_WEATHER_TYPE"),
             block_events: has("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS"),
+            actions: ACTION_NATIVES.iter().filter(|(n, _)| has(n)).fold(0, |m, (_, bit)| m | bit),
         }
     }
 
@@ -537,6 +539,15 @@ mod shvi_entry {
         }
         fn set_weather(&mut self, hash: u32) {
             self.fiber.natives().set_weather_type(hash)
+        }
+        fn player_actions(&mut self) -> u16 {
+            let n = self.fiber.natives();
+            let Some(me) = n.player_ped() else { return 0 };
+            ACTION_NATIVES
+                .iter()
+                .filter(|(_, bit)| self.features.actions & bit != 0)
+                .filter(|(name, _)| n.ped_is(name, me) == Some(true))
+                .fold(0, |m, (_, bit)| m | bit)
         }
     }
 
