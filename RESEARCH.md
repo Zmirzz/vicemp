@@ -234,7 +234,12 @@ Read 2026-12-13 in ScriptHook VI at `013488cf5df54dd37fa4eea86fb6bb32750ad223` a
   ViceMP bundles ScriptHook VI, built unmodified from the pinned commit
   (`scripts/build-scripthook.ps1`, UPSTREAM.md), in its portable `mods` folder, so every
   player runs the version ViceMP was tested with. **Decided 2026-12-13.**
-- **Experiment before any code depends on it [open]**: under `scripts/vodka-test.cmd`, with
+- **Result 2026-12-13 [fact]** (COMPATIBILITY.md §5): in the world, ScriptHook VI's tick runs under
+  Vodka, 25-36 a second at a 19-30 fps frame rate, pinned to one worker thread that moves now and
+  then; on the main menu `script_call` never runs, so there is no tick there. Consequences for
+  ViceMP: the tick is not one per frame, so sync code must use elapsed time, not tick counts; and
+  nothing ticks before a save is loaded. Its frame cost under Vodka is not measured.
+- **Experiment plan (done up to the plugin)**: under `scripts/vodka-test.cmd`, with
   ScriptHook VI (no plugins) in `portable\mods`, check `shvi.log` for `(mods-folder start)`,
   `first tick` and the `script_call ... per tick` line, and check Vodka's own features (mouse aim,
   vehicles, frame generation) still work. Then a counting-only ViceMP plugin logs ticks per second
