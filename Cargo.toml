@@ -9,6 +9,7 @@ members = [
     "crates/vodka-adapter",
     "crates/client-core",
     "apps/server",
+    "apps/client",
 ]
 
 [workspace.package]

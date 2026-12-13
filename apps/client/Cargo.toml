@@ -1,0 +1,29 @@
+[package]
+name = "vicemp-client"
+description = "ViceMP client plugin: a native Windows x64 DLL for Vodka's mods folder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vicemp"
+crate-type = ["cdylib", "rlib"]
+
+# Production dependencies only. The test double (vicemp-game-api-mock) must never appear here;
+# CI checks `cargo tree -p vicemp-client`.
+[dependencies]
+vicemp-game-api.workspace = true
+vicemp-vodka-adapter.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true
