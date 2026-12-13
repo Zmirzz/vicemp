@@ -99,6 +99,17 @@ pub struct CombatCounts {
     pub health_set: u32,
 }
 
+/// A chat line from the server, with the sender's name resolved when it was received.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatLine {
+    /// `None` for the server itself (scripts, the console).
+    pub from: Option<String>,
+    pub text: String,
+}
+
+/// Chat lines kept until the game side takes them.
+pub const CHAT_KEEP: usize = 100;
+
 pub struct ClientSession {
     cfg: ClientConfig,
     phase: Phase,
@@ -124,6 +135,7 @@ pub struct ClientSession {
     /// not ready).
     pending_teleport: Option<[f64; 3]>,
     pending_health: Option<u16>,
+    chat: std::collections::VecDeque<ChatLine>,
     reported_vitals: Option<Vitals>,
     last_vitals_us: Option<u64>,
     pub combat: CombatCounts,
@@ -154,6 +166,7 @@ impl ClientSession {
             pending_damage: Vec::new(),
             pending_teleport: None,
             pending_health: None,
+            chat: std::collections::VecDeque::new(),
             reported_vitals: None,
             last_vitals_us: None,
             combat: CombatCounts::default(),
@@ -352,8 +365,15 @@ impl ClientSession {
             Event::Damage { by, amount } => self.pending_damage.push((by, amount)),
             Event::Teleport { pos } => self.pending_teleport = Some(pos),
             Event::SetHealth { health } => self.pending_health = Some(health),
+            Event::Chat { from, text } => {
+                let from = from.map(|id| self.players.get(&id).cloned().unwrap_or_else(|| format!("player {}", id.0)));
+                if self.chat.len() == CHAT_KEEP {
+                    self.chat.pop_front();
+                }
+                self.chat.push_back(ChatLine { from, text });
+            }
             // Client-to-server events: never from the server.
-            Event::ReportVitals { .. } | Event::Hit { .. } => {}
+            Event::ReportVitals { .. } | Event::Hit { .. } | Event::Say { .. } => {}
         }
     }
 }
@@ -438,6 +458,23 @@ impl ClientSession {
             }
         }
         out
+    }
+
+    /// Chat lines received since the last call, oldest first.
+    pub fn take_chat(&mut self) -> Vec<ChatLine> {
+        self.chat.drain(..).collect()
+    }
+
+    /// Sends a line the player typed. Blank lines and lines before joining are dropped; a line is
+    /// cut to [`vicemp_protocol::MAX_SAY`] bytes. Returns whether it was queued.
+    pub fn say(&mut self, text: &str) -> bool {
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        let text = text.trim();
+        if text.is_empty() || self.joined().is_none() {
+            return false;
+        }
+        self.send_event(&Event::Say { text: text.to_string() });
+        true
     }
 
     /// A parting Bye for when the client shuts down.

@@ -1,2 +1,5 @@
 description = "Example: join/leave/death messages, spawn protection, and time and weather commands"
 main = "server.lua"
+# What it may do beyond reading the world (docs/scripting.md, "Permissions"): its time and weather
+# commands need "world".
+permissions = ["world"]

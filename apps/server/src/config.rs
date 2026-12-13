@@ -12,6 +12,34 @@ pub struct Config {
     pub world: WorldSection,
     pub combat: CombatSection,
     pub resources: ResourcesSection,
+    pub chat: ChatSection,
+    pub spawn: SpawnSection,
+}
+
+/// Player chat. Lines starting with `/` are commands for resources and are always taken.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChatSection {
+    /// Players' chat lines are shown to everyone. Off: only commands and server messages.
+    pub enabled: bool,
+    /// Lines one player may send per second, on average.
+    pub lines_per_second: f64,
+    /// Lines one player may send at once before the rate applies.
+    pub burst: u32,
+}
+
+impl Default for ChatSection {
+    fn default() -> Self {
+        Self { enabled: true, lines_per_second: 1.0, burst: 5 }
+    }
+}
+
+/// Where joining players are put. Empty: wherever their game has them.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpawnSection {
+    /// `[x, y, z]` positions, metres, in the frame clients report; used in turn.
+    pub points: Vec<[f64; 3]>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -23,6 +51,8 @@ pub struct ServerSection {
     /// Empty: no password.
     pub password: String,
     pub tick_rate: u8,
+    /// The ban list, relative to the config file; written when bans change.
+    pub bans: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -88,11 +118,13 @@ pub struct ResourcesSection {
     pub memory_mb: u32,
     /// Longest one call into a script may run, milliseconds.
     pub call_budget_ms: u32,
+    /// Where resources keep `vicemp.store` values, relative to the config file.
+    pub data: String,
 }
 
 impl Default for ResourcesSection {
     fn default() -> Self {
-        Self { dir: "resources".into(), start: Vec::new(), memory_mb: 64, call_budget_ms: 50 }
+        Self { dir: "resources".into(), start: Vec::new(), memory_mb: 64, call_budget_ms: 50, data: "data".into() }
     }
 }
 
@@ -110,6 +142,7 @@ impl Default for ServerSection {
             max_players: 32,
             password: String::new(),
             tick_rate: 20,
+            bans: "bans.toml".into(),
         }
     }
 }
@@ -179,6 +212,12 @@ impl Config {
         }
         if let Some(bad) = self.resources.start.iter().find(|n| !vicemp_scripting::valid_resource_name(n)) {
             return Err(format!("resources.start: {bad:?} is not a resource name"));
+        }
+        if !(self.chat.lines_per_second.is_finite() && self.chat.lines_per_second > 0.0) || self.chat.burst == 0 {
+            return Err("chat.lines_per_second and chat.burst must be positive".into());
+        }
+        if self.spawn.points.iter().flatten().any(|v| !v.is_finite() || v.abs() > vicemp_protocol::MAX_COORD) {
+            return Err("spawn.points must be finite positions within the map's range".into());
         }
         self.start_minutes()?;
         self.weather()?;

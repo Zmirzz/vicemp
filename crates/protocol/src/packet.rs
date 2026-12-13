@@ -41,6 +41,10 @@ pub enum RefuseReason {
     ServerFull = 5,
     NameTaken = 6,
     BadName = 7,
+    /// The player's name or address is on the server's ban list.
+    Banned = 8,
+    /// A server script turned the player away (the text says why).
+    Refused = 9,
 }
 
 impl RefuseReason {
@@ -53,6 +57,8 @@ impl RefuseReason {
             5 => Self::ServerFull,
             6 => Self::NameTaken,
             7 => Self::BadName,
+            8 => Self::Banned,
+            9 => Self::Refused,
             _ => return Err(Error::BadValue("refuse reason")),
         })
     }

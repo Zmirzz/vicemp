@@ -8,6 +8,8 @@ max_players = 32
 # Empty: anyone may join. Set one to require it (proved with a salted SHA-256, never sent).
 password = ""
 tick_rate = 20
+# The ban list (console: ban, unban, bans), relative to this file. Written when bans change.
+bans = "bans.toml"
 
 [game]
 # The game build every client must run (first 16 hex digits of the original executable's
@@ -46,3 +48,17 @@ dir = "resources"
 start = []
 memory_mb = 64
 call_budget_ms = 50
+# Where resources keep vicemp.store values, one file per resource, relative to this file.
+data = "data"
+
+[chat]
+# Players' chat lines go to everyone. Lines starting with / are commands for resources and are
+# taken even when chat is off.
+enabled = true
+lines_per_second = 1.0
+burst = 5
+
+[spawn]
+# Positions joining players are moved to, in turn, as [x, y, z]. Empty: wherever their game has
+# them. Example: points = [[-1200.0, 300.0, 18.0], [-1210.0, 300.0, 18.0]]
+points = []

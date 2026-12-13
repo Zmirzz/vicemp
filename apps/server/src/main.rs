@@ -10,7 +10,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use vicemp_scripting::{Limits, ScriptHost};
-use vicemp_server::{Config, Server};
+use vicemp_server::{Ban, Config, Server};
 
 const METRICS_EVERY: Duration = Duration::from_secs(30);
 
@@ -64,7 +64,8 @@ fn start_scripts(server: &mut Server, cfg: &Config, base: &Path) {
     let mut host = ScriptHost::new(Limits {
         memory_bytes: r.memory_mb as usize * 1024 * 1024,
         call_budget: Duration::from_millis(r.call_budget_ms as u64),
-    });
+    })
+    .with_store(base.join(&r.data));
     for name in &r.start {
         match host.load_dir(&dir, name) {
             Ok(()) => tracing::info!(resource = name, "resource started"),
@@ -72,6 +73,34 @@ fn start_scripts(server: &mut Server, cfg: &Config, base: &Path) {
         }
     }
     server.set_scripts(host, Some(dir));
+}
+
+/// The ban file: `[[ban]]` entries with `name`, `address` and `reason`.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct BanFile {
+    #[serde(default)]
+    ban: Vec<Ban>,
+}
+
+fn load_bans(path: &Path) -> Result<Vec<Ban>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(toml::from_str::<BanFile>(&t).map_err(|e| format!("{}: {e}", path.display()))?.ban),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Writes the ban list through a temporary file, so a crash never leaves half of it.
+fn save_bans(path: &Path, bans: &[Ban]) {
+    let result = toml::to_string(&BanFile { ban: bans.to_vec() }).map_err(|e| e.to_string()).and_then(|t| {
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, t).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    });
+    match result {
+        Ok(()) => tracing::info!(path = %path.display(), bans = bans.len(), "ban list saved"),
+        Err(e) => tracing::error!(path = %path.display(), "ban list not saved: {e}"),
+    }
 }
 
 /// Reads console lines on their own thread. End of input (a service, or stdin from /dev/null)
@@ -106,6 +135,12 @@ fn run() -> Result<(), String> {
         env!("CARGO_PKG_VERSION")
     );
     let mut server = Server::new(cfg.clone())?;
+    let bans_path = base.join(&cfg.server.bans);
+    // A ban file that does not read is an error: starting without it would let banned players in.
+    server.set_bans(load_bans(&bans_path)?);
+    if !server.bans().is_empty() {
+        tracing::info!(bans = server.bans().len(), "ban list loaded");
+    }
     start_scripts(&mut server, &cfg, &base);
     let console = console()?;
 
@@ -146,6 +181,9 @@ fn run() -> Result<(), String> {
             }
             send_all(&socket, server.tick(now_us()));
         }
+        if server.take_bans_changed() {
+            save_bans(&bans_path, server.bans());
+        }
         if last_metrics.elapsed() >= METRICS_EVERY {
             last_metrics = Instant::now();
             let m = server.metrics;
@@ -162,6 +200,7 @@ fn run() -> Result<(), String> {
                 hits = m.hits_forwarded,
                 hits_rejected = m.hits_rejected,
                 deaths = m.deaths,
+                chat = m.chat_lines,
                 "metrics"
             );
         }

@@ -1,4 +1,5 @@
 use super::*;
+use std::path::{Path, PathBuf};
 
 fn host() -> ScriptHost {
     ScriptHost::new(Limits { memory_bytes: 8 << 20, call_budget: Duration::from_millis(200) })
@@ -153,7 +154,11 @@ fn the_sandbox_keeps_resources_apart_and_away_from_the_system() {
 #[test]
 fn unknown_events_and_bad_names_are_refused() {
     let mut h = host();
-    assert!(h.start("x", r#"vicemp.on("explode", function() end)"#).unwrap_err().contains("unknown event"));
+    // Any other valid name is an event between resources; a built-in in the wrong case is a typo.
+    assert!(h.start("x", r#"vicemp.on("playerjoin", function() end)"#).unwrap_err().contains("did you mean \"playerJoin\""));
+    assert!(h.start("x", r#"vicemp.on("has space", function() end)"#).unwrap_err().contains("not an event name"));
+    assert!(h.start("x", r#"vicemp.on("", function() end)"#).is_err());
+    h.start("x", r#"vicemp.on("race:finished", function() end)"#).unwrap();
     assert!(h.start("../evil", "").is_err());
     assert!(!valid_resource_name("a b"));
     assert!(valid_resource_name("free-roam_2"));
@@ -212,4 +217,152 @@ fn the_shipped_example_resource_starts_and_protects_new_players() {
     assert!(h.command("time", &["21".into(), "30".into()]));
     assert_eq!(h.take_actions(), [Action::SetTime { minutes: 21 * 60 + 30 }]);
     assert_eq!(h.take_log(), ["[example] Alice joined (1 online)"]);
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("vicemp-scripting-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn resource(dir: &Path, name: &str, manifest: &str, source: &str) {
+    std::fs::create_dir_all(dir.join(name)).unwrap();
+    std::fs::write(dir.join(name).join("resource.toml"), manifest).unwrap();
+    std::fs::write(dir.join(name).join("server.lua"), source).unwrap();
+}
+
+#[test]
+fn a_resource_from_a_folder_gets_only_the_permissions_it_lists() {
+    let dir = temp_dir("perms");
+    let src = r#"
+        vicemp.command("go", function()
+            vicemp.log("world", vicemp.hasPermission("world"), "admin", vicemp.hasPermission("admin"))
+            vicemp.setTime(1, 0)
+            vicemp.kick(1, "no")
+        end)"#;
+    resource(&dir, "timekeeper", "permissions = [\"world\"]", src);
+    resource(&dir, "nobody", "", src);
+    resource(&dir, "typo", "permissions = [\"wrold\"]", src);
+    let mut h = host();
+    h.load_dir(&dir, "timekeeper").unwrap();
+    assert!(h.command("go", &[]));
+    assert_eq!(h.take_actions(), [Action::SetTime { minutes: 60 }], "the kick is refused");
+    let log = h.take_log();
+    assert_eq!(log[0], "[timekeeper] world true admin false");
+    assert!(log[1].contains("lacks the \"admin\" permission"), "{log:?}");
+
+    h.stop("timekeeper");
+    h.load_dir(&dir, "nobody").unwrap();
+    h.command("go", &[]);
+    assert!(h.take_actions().is_empty(), "no permissions listed: none held");
+
+    let e = h.load_dir(&dir, "typo").unwrap_err();
+    assert!(e.contains("unknown permission \"wrold\""), "{e}");
+
+    // Resources started from code (the server's own) hold every permission.
+    h.start("inline", r#"vicemp.command("k", function() vicemp.kick(2) end)"#).unwrap();
+    h.command("k", &[]);
+    assert_eq!(h.take_actions(), [Action::Kick { id: 2, reason: String::new() }]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn resources_talk_through_emitted_events() {
+    let mut h = host();
+    h.start(
+        "bank",
+        r#"vicemp.on("shop:buy", function(who, item) vicemp.log(who.name .. " bought " .. item.name .. " x" .. item.count) vicemp.emit("bank:done", true) end)"#,
+    )
+    .unwrap();
+    h.start(
+        "shop",
+        r#"vicemp.on("bank:done", function(ok) vicemp.log("done", ok) end)
+           vicemp.command("buy", function() vicemp.emit("shop:buy", { name = "Alice" }, { name = "hat", count = 2 }) end)
+           vicemp.command("bad", function() vicemp.emit("shop:buy", function() end) end)
+           vicemp.command("builtin", function() vicemp.emit("playerJoin", 1, "fake") end)"#,
+    )
+    .unwrap();
+    h.command("buy", &[]);
+    assert_eq!(h.take_log(), ["[bank] Alice bought hat x2", "[shop] done true"]);
+    h.command("bad", &[]);
+    h.command("builtin", &[]);
+    let log = h.take_log();
+    assert!(log[0].contains("cannot be emitted: plain data only"), "{log:?}");
+    assert!(log[1].contains("use a name of your own"), "a resource cannot fake the server's events: {log:?}");
+}
+
+#[test]
+fn a_loop_of_emitted_events_is_cut_off() {
+    let mut h = host();
+    h.start("ping", r#"vicemp.on("ping", function() vicemp.emit("ping") end) vicemp.emit("ping")"#).unwrap();
+    let log = h.take_log();
+    assert!(log.iter().any(|l| l.contains("dropped the rest")), "{log:?}");
+    h.tick(1); // nothing left over
+    assert!(h.take_log().is_empty());
+}
+
+#[test]
+fn stored_values_survive_a_restart() {
+    let dir = temp_dir("store");
+    let src = r#"
+        vicemp.command("count", function()
+            vicemp.store.set("visits", (vicemp.store.get("visits") or 0) + 1)
+            vicemp.store.set("last", "Alice")
+            vicemp.store.set("gone", nil)
+            vicemp.log(vicemp.store.get("visits"), #vicemp.store.keys())
+        end)
+        vicemp.command("bad", function() vicemp.store.set("t", {}) end)"#;
+    let mut h = host().with_store(dir.clone());
+    h.start("counter", src).unwrap();
+    h.command("count", &[]);
+    h.command("count", &[]);
+    h.command("bad", &[]);
+    assert!(!dir.join("counter.toml").exists(), "saved on tick or stop, not on every set");
+    h.tick(1);
+    assert!(dir.join("counter.toml").exists());
+    h.stop("counter");
+    h.start("counter", src).unwrap();
+    h.command("count", &[]);
+    let log = h.take_log();
+    assert_eq!(log[0], "[counter] 1 2");
+    assert!(log[2].contains("cannot be stored"), "{log:?}");
+    assert_eq!(log[3], "[counter] 3 2", "the count went on after the restart");
+    // A broken file stops the resource from starting rather than losing its data.
+    std::fs::write(dir.join("broken.toml"), "visits = [").unwrap();
+    assert!(h.start("broken", src).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn connecting_chat_and_player_commands() {
+    let mut h = host();
+    h.start(
+        "gate",
+        r#"vicemp.on("playerConnecting", function(name, address)
+               if name == "Mallory" then return "Mallory is not welcome" end
+               if address == "10.0.0.9" then return false end
+           end)
+           vicemp.on("playerChat", function(id, text) return not text:find("badword") end)
+           vicemp.playerCommand("me", function(id, ...) vicemp.sendMessage(nil, "* player " .. id .. " " .. table.concat({...}, " ")) end)
+           vicemp.playerCommand("hub", function(id) vicemp.setWorld(id, 7) vicemp.ban(9, "x") end)"#,
+    )
+    .unwrap();
+    assert_eq!(h.allow_connect("Alice", "10.0.0.1"), Ok(()));
+    assert_eq!(h.allow_connect("Mallory", "10.0.0.1"), Err("Mallory is not welcome".into()));
+    assert_eq!(h.allow_connect("Bob", "10.0.0.9"), Err("refused by the server".into()));
+    assert!(h.allow_chat(1, "hello"));
+    assert!(!h.allow_chat(1, "a badword here"));
+    assert!(h.player_command(3, "me", &["waves".into()]));
+    assert!(!h.player_command(3, "nope", &[]));
+    assert!(!h.command("me", &[]), "player commands are not console commands");
+    assert!(h.player_command(3, "hub", &[]));
+    assert_eq!(
+        h.take_actions(),
+        [
+            Action::Message { to: None, text: "* player 3 waves".into() },
+            Action::SetWorld { id: 3, world: 7 },
+            Action::Ban { id: 9, reason: "x".into() },
+        ]
+    );
 }

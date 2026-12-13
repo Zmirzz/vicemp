@@ -10,7 +10,7 @@ pub mod packet;
 pub mod types;
 
 pub use codec::{Error, Result};
-pub use event::{Event, MAX_EVENT_LEN, MAX_HEALTH, Vitals, leave_reason};
+pub use event::{Event, MAX_CHAT, MAX_EVENT_LEN, MAX_HEALTH, MAX_SAY, Vitals, leave_reason};
 pub use packet::{
     HEADER_LEN, Header, MAX_RELIABLE_PER_PACKET, MAX_SNAPSHOT_ENTRIES, MAX_STATE_ENTRIES, Message, Packet, RefuseReason,
     SnapshotEntry, decode_refuse_any_version, peek_protocol, reliable_wire_len,

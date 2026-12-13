@@ -12,13 +12,14 @@ pub mod config;
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::BuildHasher;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use vicemp_entities::{Change, InterestGrid, Registry};
 use vicemp_protocol::{
-    EntityKind, Event, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner, PROTOCOL_VERSION, Packet,
-    PlayerId, RefuseReason, SnapshotEntry, TransformState, Vitals, WorldId, leave_reason, password_proof, peek_protocol,
+    EntityKind, Event, MAX_CHAT, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner,
+    PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, SnapshotEntry, TransformState, Vitals, WorldId, leave_reason,
+    password_proof, peek_protocol,
 };
 use vicemp_scripting::{Action, PlayerView, ScriptHost};
 use vicemp_transport::{Connection, TokenBucket};
@@ -56,6 +57,25 @@ struct Player {
     hits: TokenBucket,
     /// Who last dealt it accepted damage, for the death log.
     last_hit_by: Option<PlayerId>,
+    /// Chat lines it may still send (`[chat]`).
+    chat: TokenBucket,
+}
+
+/// One entry of the ban list: a name, an address, or both, refused at join.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Ban {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<IpAddr>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+impl Ban {
+    fn matches(&self, name: &str, addr: IpAddr) -> bool {
+        (!self.name.is_empty() && self.name.eq_ignore_ascii_case(name)) || self.address == Some(addr)
+    }
 }
 
 struct Pending {
@@ -79,6 +99,7 @@ pub struct Metrics {
     pub hits_forwarded: u64,
     pub hits_rejected: u64,
     pub deaths: u64,
+    pub chat_lines: u64,
 }
 
 /// Why the server turned down a reported hit (logged at debug level, counted in metrics).
@@ -127,6 +148,10 @@ pub struct Server {
     weather: u32,
     scripts: Option<ScriptHost>,
     resource_dir: Option<PathBuf>,
+    bans: Vec<Ban>,
+    bans_changed: bool,
+    /// The next `[spawn]` point to use.
+    next_spawn: usize,
     pub metrics: Metrics,
 }
 
@@ -152,6 +177,9 @@ impl Server {
             weather: cfg_weather,
             scripts: None,
             resource_dir: None,
+            bans: Vec::new(),
+            bans_changed: false,
+            next_spawn: 0,
             metrics: Metrics::default(),
         })
     }
@@ -327,12 +355,28 @@ impl Server {
         if !valid_name(&name) {
             return self.refuse(from, RefuseReason::BadName, "names are 1-32 letters, digits, spaces or _-.[]", out);
         }
+        if let Some(b) = self.bans.iter().find(|b| b.matches(&name, from.ip())) {
+            let text = if b.reason.is_empty() {
+                "you are banned from this server".to_string()
+            } else {
+                format!("you are banned: {}", b.reason)
+            };
+            return self.refuse(from, RefuseReason::Banned, &text, out);
+        }
         if self.players.values().any(|p| p.name.eq_ignore_ascii_case(&name)) {
             return self.refuse(from, RefuseReason::NameTaken, "that name is in use", out);
         }
         let Some(id) = (1..=self.cfg.server.max_players).map(PlayerId).find(|id| !self.players.contains_key(id)) else {
             return self.refuse(from, RefuseReason::ServerFull, "the server is full", out);
         };
+        self.sync_script_view();
+        if let Some(scripts) = self.scripts.as_mut() {
+            let verdict = scripts.allow_connect(&name, &from.ip().to_string());
+            self.apply_script_actions(now_us, out);
+            if let Err(why) = verdict {
+                return self.refuse(from, RefuseReason::Refused, &why, out);
+            }
+        }
         let Some(entity) =
             self.registry.create(EntityKind::Player, 0, Owner::Player(id), WorldId(0), TransformState::default(), now_us)
         else {
@@ -359,6 +403,7 @@ impl Server {
             vitals: None,
             hits: TokenBucket::new(self.cfg.combat.max_hits_per_second as f64, self.cfg.combat.max_hits_per_second as f64),
             last_hit_by: None,
+            chat: TokenBucket::new(self.cfg.chat.lines_per_second, self.cfg.chat.burst as f64),
         };
         let me = self.registry.get(entity).expect("just created");
         let mut events = vec![Event::EntitySpawn {
@@ -374,6 +419,11 @@ impl Server {
         events.push(Event::WorldTime { minutes: self.world_minutes(now_us), ms_per_minute: self.cfg.world.ms_per_minute });
         if self.weather != 0 {
             events.push(Event::Weather { kind: self.weather });
+        }
+        if !self.cfg.spawn.points.is_empty() {
+            let pos = self.cfg.spawn.points[self.next_spawn % self.cfg.spawn.points.len()];
+            self.next_spawn = self.next_spawn.wrapping_add(1);
+            events.push(Event::Teleport { pos });
         }
         for ev in events {
             queue(&mut p, &ev);
@@ -426,7 +476,7 @@ impl Server {
         let Some(rx) = p.conn.receive(packet) else { return };
         for bytes in &rx.events {
             match Event::decode(bytes) {
-                Ok(ev) => self.on_client_event(id, ev, now_us),
+                Ok(ev) => self.on_client_event(id, ev, now_us, out),
                 Err(_) => self.metrics.malformed += 1,
             }
         }
@@ -446,9 +496,18 @@ impl Server {
     }
 
     /// A reliable event from a joined client. Events meant for the other direction are dropped.
-    fn on_client_event(&mut self, from: PlayerId, ev: Event, now_us: u64) {
+    fn on_client_event(&mut self, from: PlayerId, ev: Event, now_us: u64, out: &mut Out) {
+        // A script may have kicked or banned the sender over an earlier event of the same packet.
+        if !self.players.contains_key(&from) {
+            return;
+        }
         match ev {
             Event::ReportVitals { vitals } => self.report_vitals(from, vitals),
+            Event::Say { text } => {
+                self.say(from, text, now_us);
+                // What scripts did about this line comes before the answer to the next one.
+                self.apply_script_actions(now_us, out);
+            }
             Event::Hit { target, amount } => match self.check_hit(from, target, amount, now_us) {
                 Ok(victim) => {
                     self.metrics.hits_forwarded += 1;
@@ -463,6 +522,107 @@ impl Server {
             },
             _ => {}
         }
+    }
+
+    /// A chat line from a player: a `/command` for resources, or a line for everyone.
+    fn say(&mut self, from: PlayerId, text: String, now_us: u64) {
+        let Some(p) = self.players.get_mut(&from) else { return };
+        if !p.chat.try_take(now_us, 1.0) {
+            self.metrics.rate_limited += 1;
+            queue(p, &Event::Chat { from: None, text: "you are sending messages too fast".into() });
+            return;
+        }
+        let name = p.name.clone();
+        if let Some(command) = text.strip_prefix('/') {
+            let words: Vec<String> = command.split_whitespace().map(str::to_string).collect();
+            let Some((cmd, args)) = words.split_first() else { return };
+            tracing::info!(target: "chat", player = from.0, "{name}: /{command}");
+            self.sync_script_view();
+            let handled = self.scripts.as_mut().is_some_and(|s| s.player_command(from.0, cmd, args));
+            if !handled {
+                let p = self.players.get_mut(&from).expect("present");
+                queue(p, &Event::Chat { from: None, text: format!("unknown command /{cmd}") });
+            }
+            return;
+        }
+        if !self.cfg.chat.enabled {
+            let p = self.players.get_mut(&from).expect("present");
+            queue(p, &Event::Chat { from: None, text: "chat is off on this server".into() });
+            return;
+        }
+        if self.scripts.is_some() {
+            self.sync_script_view();
+            if !self.scripts.as_mut().expect("checked").allow_chat(from.0, &text) {
+                return;
+            }
+        }
+        tracing::info!(target: "chat", player = from.0, "{name}: {text}");
+        self.metrics.chat_lines += 1;
+        for o in self.players.values_mut() {
+            queue(o, &Event::Chat { from: Some(from), text: text.clone() });
+        }
+    }
+
+    /// A chat line from the server to one player or everyone.
+    pub fn send_message(&mut self, to: Option<PlayerId>, text: &str) -> Result<(), String> {
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("empty message".into());
+        }
+        if text.len() > MAX_CHAT {
+            return Err(format!("messages are at most {MAX_CHAT} bytes"));
+        }
+        let ev = Event::Chat { from: None, text: text.to_string() };
+        match to {
+            Some(id) => queue(self.players.get_mut(&id).ok_or_else(|| format!("no player {}", id.0))?, &ev),
+            None => self.players.values_mut().for_each(|p| queue(p, &ev)),
+        }
+        tracing::info!(target: "chat", to = to.map(|p| p.0), "server: {text}");
+        Ok(())
+    }
+
+    /// Moves a player to another world; it then sees only entities in that world.
+    pub fn set_player_world(&mut self, id: PlayerId, world: u16) -> Result<(), String> {
+        let p = self.players.get(&id).ok_or_else(|| format!("no player {}", id.0))?;
+        self.registry.set_world(p.entity, WorldId(world));
+        Ok(())
+    }
+
+    /// Bans a player's name and address and kicks them.
+    pub fn ban(&mut self, id: PlayerId, reason: &str, now_us: u64, out: &mut Out) -> Result<(), String> {
+        let p = self.players.get(&id).ok_or_else(|| format!("no player {}", id.0))?;
+        let ban = Ban { name: p.name.clone(), address: Some(p.addr.ip()), reason: reason.to_string() };
+        tracing::info!(player = id.0, name = ban.name, address = %p.addr.ip(), reason, "banned");
+        self.bans.push(ban);
+        self.bans_changed = true;
+        self.kick(id, if reason.is_empty() { "banned" } else { reason }, now_us, out);
+        Ok(())
+    }
+
+    /// Removes every ban on `who` (a name or an address). How many were removed.
+    pub fn unban(&mut self, who: &str) -> usize {
+        let addr: Option<IpAddr> = who.parse().ok();
+        let before = self.bans.len();
+        self.bans.retain(|b| !(b.name.eq_ignore_ascii_case(who) || (addr.is_some() && b.address == addr)));
+        let removed = before - self.bans.len();
+        self.bans_changed |= removed > 0;
+        removed
+    }
+
+    /// The ban list, as loaded and changed since.
+    pub fn bans(&self) -> &[Ban] {
+        &self.bans
+    }
+
+    /// Replaces the ban list (read from the ban file at start).
+    pub fn set_bans(&mut self, bans: Vec<Ban>) {
+        self.bans = bans;
+    }
+
+    /// Whether the ban list changed since the last call (so `main.rs` writes the file).
+    pub fn take_bans_changed(&mut self) -> bool {
+        std::mem::take(&mut self.bans_changed)
     }
 
     fn report_vitals(&mut self, from: PlayerId, vitals: Vitals) {
@@ -654,6 +814,20 @@ impl Server {
                     Ok(()) => tracing::info!(target: "script", player = id, "health set to {health}"),
                     Err(e) => tracing::warn!(target: "script", player = id, "setHealth: {e}"),
                 },
+                Action::Message { to, text } => {
+                    if let Err(e) = self.send_message(to.map(PlayerId), &text) {
+                        tracing::warn!(target: "script", "sendMessage: {e}");
+                    }
+                }
+                Action::SetWorld { id, world } => match self.set_player_world(PlayerId(id), world) {
+                    Ok(()) => tracing::info!(target: "script", player = id, "moved to world {world}"),
+                    Err(e) => tracing::warn!(target: "script", player = id, "setWorld: {e}"),
+                },
+                Action::Ban { id, reason } => {
+                    if let Err(e) = self.ban(PlayerId(id), &reason, now_us, out) {
+                        tracing::warn!(target: "script", player = id, "ban: {e}");
+                    }
+                }
             }
         }
     }
@@ -732,7 +906,8 @@ impl Server {
                 for p in self.players.values() {
                     let health = p.vitals.map_or("-".into(), |v| format!("{}/{}", v.health, v.max));
                     let at = self.position(p.id).map_or("-".into(), |q| format!("{:.1} {:.1} {:.1}", q[0], q[1], q[2]));
-                    say.push(format!("{} {} ({}) health {health} at {at}", p.id.0, p.name, p.addr));
+                    let world = self.registry.get(p.entity).map_or(0, |e| e.world.0);
+                    say.push(format!("{} {} ({}) health {health} at {at} world {world}", p.id.0, p.name, p.addr));
                 }
             }
             ("tp", [id, rest @ ..]) => {
@@ -752,6 +927,38 @@ impl Server {
                     let id = id.parse::<u16>().map_err(|_| format!("no player {id}"))?;
                     self.teleport(PlayerId(id), pos).map(|()| format!("moving {id} to {:.1} {:.1} {:.1}", pos[0], pos[1], pos[2]))
                 });
+                say.push(done.unwrap_or_else(|e| e));
+            }
+            ("say", words) if !words.is_empty() => {
+                if let Err(e) = self.send_message(None, &words.join(" ")) {
+                    say.push(e);
+                }
+            }
+            ("ban", [id, reason @ ..]) => match id.parse::<u16>() {
+                Ok(n) => match self.ban(PlayerId(n), &reason.join(" "), now_us, &mut out) {
+                    Ok(()) => say.push(format!("banned {n}")),
+                    Err(e) => say.push(e),
+                },
+                Err(_) => say.push(format!("no player {id}")),
+            },
+            ("unban", [who]) => match self.unban(who) {
+                0 => say.push(format!("{who} is not banned")),
+                n => say.push(format!("removed {n} ban(s) on {who}")),
+            },
+            ("bans", _) => {
+                if self.bans.is_empty() {
+                    say.push("no bans".into());
+                }
+                for b in &self.bans {
+                    let addr = b.address.map_or("-".into(), |a| a.to_string());
+                    say.push(format!("{} {addr} {}", if b.name.is_empty() { "-" } else { &b.name }, b.reason));
+                }
+            }
+            ("world", [id, world]) => {
+                let done = match (id.parse::<u16>(), world.parse::<u16>()) {
+                    (Ok(id), Ok(w)) => self.set_player_world(PlayerId(id), w).map(|()| format!("moving {id} to world {w}")),
+                    _ => Err("world <id> <world number>".to_string()),
+                };
                 say.push(done.unwrap_or_else(|e| e));
             }
             ("health", [id, value]) => {
@@ -795,7 +1002,7 @@ impl Server {
                 let handled = self.scripts.as_mut().is_some_and(|s| s.command(cmd, args));
                 if !handled {
                     say.push(
-                        "commands: players, kick <id> [reason], tp <id> <x> <y> <z>|<to-id>, health <id> <value>, resources, start|stop|restart <resource>, quit; and those resources add"
+                        "commands: players, say <text>, kick <id> [reason], ban <id> [reason], unban <name|address>, bans, tp <id> <x> <y> <z>|<to-id>, health <id> <value>, world <id> <n>, resources, start|stop|restart <resource>, quit; and those resources add"
                             .into(),
                     );
                 }
@@ -817,6 +1024,9 @@ impl Server {
         }
         self.players.clear();
         self.by_addr.clear();
+        if let Some(s) = &self.scripts {
+            s.save_all();
+        }
         out
     }
 

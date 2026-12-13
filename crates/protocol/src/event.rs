@@ -9,6 +9,11 @@ use crate::types::{EntityKind, MAX_COORD, NetId, Owner, PlayerId, TransformState
 /// on an event that never fits.
 pub const MAX_EVENT_LEN: usize = 1024;
 
+/// Longest chat line a client may send, bytes of UTF-8.
+pub const MAX_SAY: usize = 150;
+/// Longest chat line the server sends, bytes of UTF-8.
+pub const MAX_CHAT: usize = 200;
+
 /// Why a player left, as told to the others.
 pub mod leave_reason {
     pub const QUIT: u8 = 1;
@@ -87,6 +92,17 @@ pub enum Event {
     SetHealth {
         health: u16,
     },
+    /// c→s: a line the player typed. The server decides what happens to it (shown to others, a
+    /// command, or nothing).
+    Say {
+        text: String,
+    },
+    /// s→c: a chat line to show. `from` is the player who said it, or `None` for the server itself
+    /// (scripts and the console).
+    Chat {
+        from: Option<PlayerId>,
+        text: String,
+    },
 }
 
 /// Largest health value accepted. Far above what the game uses (200 for a player); it only keeps
@@ -132,6 +148,8 @@ const T_HIT: u16 = 10;
 const T_DAMAGE: u16 = 11;
 const T_TELEPORT: u16 = 12;
 const T_SET_HEALTH: u16 = 13;
+const T_SAY: u16 = 14;
+const T_CHAT: u16 = 15;
 
 impl Event {
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -201,6 +219,15 @@ impl Event {
                 w.u16(T_SET_HEALTH);
                 w.u16(*health);
             }
+            Event::Say { text } => {
+                w.u16(T_SAY);
+                w.str(text, MAX_SAY);
+            }
+            Event::Chat { from, text } => {
+                w.u16(T_CHAT);
+                w.u16(from.map_or(0, |p| p.0));
+                w.str(text, MAX_CHAT);
+            }
         }
         if w.buf.len() > MAX_EVENT_LEN {
             return Err(Error::TooBig(w.buf.len()));
@@ -261,6 +288,17 @@ impl Event {
                 h if h > MAX_HEALTH => return Err(Error::BadValue("health")),
                 health => Event::SetHealth { health },
             },
+            T_SAY => match r.str(MAX_SAY)? {
+                t if t.trim().is_empty() => return Err(Error::BadValue("empty chat line")),
+                text => Event::Say { text },
+            },
+            T_CHAT => {
+                let from = match r.u16()? {
+                    0 => None,
+                    v => Some(PlayerId(v)),
+                };
+                Event::Chat { from, text: r.str(MAX_CHAT)? }
+            }
             t => return Err(Error::UnknownEvent(t)),
         };
         r.finish()?;
@@ -309,6 +347,9 @@ mod tests {
             Event::Teleport { pos: [-1200.5, 300.25, 18.0] },
             Event::SetHealth { health: 0 },
             Event::SetHealth { health: 200 },
+            Event::Say { text: "hello, Vice City ünïcode".into() },
+            Event::Chat { from: Some(PlayerId(4)), text: "hi".into() },
+            Event::Chat { from: None, text: "Server restarting in 5 minutes".into() },
         ]
     }
 
@@ -330,6 +371,31 @@ mod tests {
         w.u32(5);
         w.u16(0);
         assert!(Event::decode(&w.buf).is_err());
+    }
+
+    #[test]
+    fn chat_lines_are_bounded_and_clean() {
+        let say = |text: &[u8]| {
+            let mut w = Writer::new();
+            w.u16(T_SAY);
+            w.u8(text.len() as u8);
+            w.bytes(text);
+            Event::decode(&w.buf)
+        };
+        assert!(say(b"hi").is_ok());
+        assert!(say(b"   ").is_err(), "blank");
+        assert!(say(br"a\nb").is_ok(), "a backslash and an n are text");
+        assert!(say(b"a\x07b").is_err(), "a bell is a control character");
+        assert!(say(&[b'a', 0x0a, b'b']).is_err(), "a newline is a control character");
+        assert!(say(&[0xff, 0xfe]).is_err(), "not UTF-8");
+        assert!(say(&[b'x'; MAX_SAY + 1]).is_err(), "too long");
+        // Encoding cuts at a character boundary instead of sending too much.
+        let long = "é".repeat(MAX_SAY);
+        let bytes = Event::Say { text: long }.encode().unwrap();
+        match Event::decode(&bytes).unwrap() {
+            Event::Say { text } => assert!(text.len() <= MAX_SAY && text.chars().all(|c| c == 'é')),
+            e => panic!("{e:?}"),
+        }
     }
 
     #[test]

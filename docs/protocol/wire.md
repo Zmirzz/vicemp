@@ -84,6 +84,8 @@ reports positions yet (see `COMPATIBILITY.md`), so the axis convention is not ye
 | 5     | ServerFull         |
 | 6     | NameTaken          |
 | 7     | BadName            |
+| 8     | Banned             |
+| 9     | Refused            |
 
 **The Refuse frame is frozen across protocol versions**: header without a reliable part
 (flags 0), kind 4, `u8 reason`, `u8 len + utf8 text`. A server answers a Hello carrying another
@@ -109,10 +111,12 @@ Each event starts with a `u16` type.
 | 11   | Damage        | s→c. `u16 by player (≠0)`, `u16 amount (≠0)`: apply this damage to your own character      |
 | 12   | Teleport      | s→c. `f64×3 pos`, each finite and within ±`MAX_COORD`: put your own character there         |
 | 13   | SetHealth     | s→c. `u16 health (≤ 10000)`: set your own character's health; 0 kills, above max is max    |
+| 14   | Say           | c→s. `str text (≤ 150 bytes, not blank)`: a chat line the player typed                     |
+| 15   | Chat          | s→c. `u16 from` (0 = the server), `str text (≤ 200 bytes)`: a chat line to show            |
 
 `Vitals` is `u16 health`, `u16 max` with `1 ≤ max ≤ 10000` and `health ≤ max`; health 0 is dead.
 
-Events 1–7, 9 and 11–13 go server to client; 8 and 10 go client to server. A peer drops an event
+Events 1–7, 9, 11–13 and 15 go server to client; 8, 10 and 14 go client to server. A peer drops an event
 meant for the other direction. A Hit is a claim: the server forwards it as Damage only after
 the checks in the next paragraph, so a client can never set another player's health directly.
 
@@ -128,12 +132,16 @@ their character's position in, so a position read from the server's state can be
 is. A client applies the newest of each kind once its game can (one pending each; a newer one
 replaces it).
 
+A Say is never forwarded as sent: the server rate-limits it (`[chat]`), hands a line starting with
+`/` to resources as a command, and otherwise sends everyone a Chat with the sender's id, unless a
+script holds it back. Strings carry no control characters (`str` rule above).
+
 - `owner`: 0 = server, otherwise a player id.
 - `kind`: 1 Player (a player's character), 2 Vehicle, 3 Object.
 - `model`: opaque to the network layer; only a game adapter can interpret it.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
-Version history: 3 added events 12–13 (server teleport and health); 2 added events 8–11
+Version history: 3 added events 12–15 (server teleport and health, chat) and refuse reasons 8–9; 2 added events 8–11
 (health and damage) and the action flags; 1 was the first. This file was `wire-v2.md` before
 version 3.
 
@@ -148,11 +156,14 @@ client                                   server
                                             4. password set, proof missing/wrong
                                                  → Challenge(salt), or Refuse BadPassword
                                             5. name rules          → Refuse BadName
-                                            6. name unique         → Refuse NameTaken
-                                            7. free slot           → Refuse ServerFull
+                                            6. ban list (name or address) → Refuse Banned
+                                            7. name unique         → Refuse NameTaken
+                                            8. free slot           → Refuse ServerFull
+                                            9. scripts' playerConnecting → Refuse Refused
   ◀──────────────────────────────── Welcome(session id in header)
                                     + reliable: own EntitySpawn, PlayerJoined×N,
-                                      WorldTime, Weather, spawns in interest range
+                                      WorldTime, Weather, Teleport to a `[spawn]` point
+                                      (if any), spawns in interest range
 ```
 
 - The client resends Hello every 500 ms until it hears back.

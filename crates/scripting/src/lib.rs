@@ -18,13 +18,13 @@
 //! The scripting API is described in `docs/scripting.md`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mlua::{Function, Lua, MultiValue, RegistryKey, Table, Value, VmState};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// What a script may know about a connected player.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,7 +63,31 @@ pub enum Action {
         id: u16,
         health: u16,
     },
+    /// A chat line from the server to one player, or to everyone (`to: None`).
+    Message {
+        to: Option<u16>,
+        text: String,
+    },
+    /// Move a player to another world: players see only those in their own world.
+    SetWorld {
+        id: u16,
+        world: u16,
+    },
+    /// Kick a player and refuse their name and address from now on.
+    Ban {
+        id: u16,
+        reason: String,
+    },
 }
+
+/// What a resource may do. Resources started from a folder get only what their `resource.toml`
+/// lists in `permissions`; reading the world, logging, timers and events need none.
+pub const PERMISSIONS: [(&str, &str); 4] = [
+    ("admin", "kick and ban players"),
+    ("players", "move players, set their health and their world"),
+    ("world", "set the time of day and the weather"),
+    ("chat", "send chat messages"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -86,7 +110,43 @@ pub struct Manifest {
     pub description: String,
     /// The script to run, relative to the resource's folder.
     pub main: Option<String>,
+    /// Names from [`PERMISSIONS`].
+    pub permissions: Vec<String>,
 }
+
+/// A value one resource sends another with `vicemp.emit`: plain data only, copied between states.
+#[derive(Clone, Debug, PartialEq)]
+enum Data {
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Num(f64),
+    Str(String),
+    Table(Vec<(Data, Data)>),
+}
+
+/// Most values one emitted event may carry, counting table entries.
+const MAX_EMIT_VALUES: usize = 10_000;
+/// Deepest table nesting in an emitted event.
+const MAX_EMIT_DEPTH: usize = 16;
+/// Most emitted events delivered per call into the host, so two resources that answer each
+/// other's events cannot run the server forever.
+const MAX_DELIVERIES: usize = 1000;
+
+/// A stored value (`vicemp.store`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    Bool(bool),
+    Num(f64),
+    Str(String),
+}
+
+/// Most keys one resource may store.
+const MAX_STORE_KEYS: usize = 1000;
+/// Longest stored key and string value, bytes.
+const MAX_STORE_KEY: usize = 128;
+const MAX_STORE_VALUE: usize = 4096;
 
 /// State every resource shares: the world view, the queue of actions and the log.
 #[derive(Default)]
@@ -95,6 +155,8 @@ struct Shared {
     actions: RefCell<Vec<Action>>,
     log: RefCell<Vec<String>>,
     now_us: Cell<u64>,
+    /// Events resources emitted, delivered after the call that emitted them.
+    emitted: RefCell<Vec<(String, Vec<Data>)>>,
 }
 
 /// One resource's own state, kept in its Luau state's app data.
@@ -103,8 +165,13 @@ struct Own {
     name: String,
     handlers: HashMap<String, Vec<RegistryKey>>,
     commands: HashMap<String, RegistryKey>,
+    player_commands: HashMap<String, RegistryKey>,
     timers: BTreeMap<u64, Timer>,
     next_timer: u64,
+    /// `None`: every permission (resources started from code, not from a folder).
+    permissions: Option<BTreeSet<String>>,
+    store: BTreeMap<String, Stored>,
+    store_dirty: bool,
 }
 
 struct Timer {
@@ -124,17 +191,27 @@ pub struct ScriptHost {
     limits: Limits,
     shared: Rc<Shared>,
     resources: Vec<Resource>,
+    /// Where `vicemp.store` keeps each resource's values (`<dir>/<resource>.toml`); `None` keeps
+    /// them in memory only.
+    store_dir: Option<PathBuf>,
 }
 
-/// Names of the events scripts can handle with `vicemp.on`.
-pub const EVENTS: [&str; 4] = ["playerJoin", "playerLeave", "playerDeath", "playerHit"];
+/// Names of the server's own events scripts can handle with `vicemp.on`. Any other valid name is
+/// an event resources send each other with `vicemp.emit`.
+pub const EVENTS: [&str; 6] = ["playerConnecting", "playerJoin", "playerLeave", "playerDeath", "playerHit", "playerChat"];
 
 /// Longest text scripts may pass to `vicemp.log` or `vicemp.kick`, bytes.
 const MAX_TEXT: usize = 500;
 
 impl ScriptHost {
     pub fn new(limits: Limits) -> Self {
-        Self { limits, shared: Rc::new(Shared::default()), resources: Vec::new() }
+        Self { limits, shared: Rc::new(Shared::default()), resources: Vec::new(), store_dir: None }
+    }
+
+    /// Keeps `vicemp.store` values in `dir`, one file per resource, read when a resource starts.
+    pub fn with_store(mut self, dir: PathBuf) -> Self {
+        self.store_dir = Some(dir);
+        self
     }
 
     pub fn resources(&self) -> impl Iterator<Item = &str> {
@@ -156,32 +233,94 @@ impl ScriptHost {
         if main.contains("..") || Path::new(main).is_absolute() {
             return Err(format!("{name}: main {main:?} must stay inside the resource folder"));
         }
+        for p in &manifest.permissions {
+            if !PERMISSIONS.iter().any(|(n, _)| n == p) {
+                let known: Vec<&str> = PERMISSIONS.iter().map(|(n, _)| *n).collect();
+                return Err(format!("{name}: unknown permission {p:?}; permissions: {}", known.join(", ")));
+            }
+        }
         let path = root.join(main);
         let source = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        self.start(name, &source)
+        self.start_with(name, &source, Some(manifest.permissions.into_iter().collect()))
     }
 
-    /// Starts a resource from source. A resource of the same name is stopped first.
+    /// Starts a resource from source, with every permission (the server's own code decides to run
+    /// it). A resource of the same name is stopped first.
     pub fn start(&mut self, name: &str, source: &str) -> Result<(), String> {
+        self.start_with(name, source, None)
+    }
+
+    fn start_with(&mut self, name: &str, source: &str, permissions: Option<BTreeSet<String>>) -> Result<(), String> {
         if !valid_resource_name(name) {
             return Err(format!("{name:?} is not a resource name (letters, digits, - and _)"));
         }
         self.stop(name);
-        let res = self.new_state(name).map_err(|e| format!("{name}: {e}"))?;
+        let store = self.read_store(name)?;
+        let res = self.new_state(name, permissions, store).map_err(|e| format!("{name}: {e}"))?;
         res.deadline.set(Instant::now() + self.limits.call_budget);
         res.lua.load(source).set_name(format!("@{name}")).exec().map_err(|e| format!("{name}: {e}"))?;
         self.resources.push(res);
+        self.deliver();
         Ok(())
     }
 
-    /// Stops a resource: its handlers, commands and timers go with it.
+    /// Stops a resource: its handlers, commands and timers go with it; its stored values are saved.
     pub fn stop(&mut self, name: &str) -> bool {
-        let before = self.resources.len();
-        self.resources.retain(|r| r.name != name);
-        before != self.resources.len()
+        let Some(i) = self.resources.iter().position(|r| r.name == name) else { return false };
+        self.save_store(i);
+        self.resources.remove(i);
+        true
     }
 
-    fn new_state(&self, name: &str) -> mlua::Result<Resource> {
+    fn store_path(&self, name: &str) -> Option<PathBuf> {
+        self.store_dir.as_ref().map(|d| d.join(format!("{name}.toml")))
+    }
+
+    fn read_store(&self, name: &str) -> Result<BTreeMap<String, Stored>, String> {
+        let Some(path) = self.store_path(name) else { return Ok(BTreeMap::new()) };
+        match std::fs::read_to_string(&path) {
+            Ok(t) => toml::from_str(&t).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// Writes resource `i`'s stored values if they changed. Failures are logged.
+    fn save_store(&self, i: usize) {
+        let r = &self.resources[i];
+        let Some(path) = self.store_path(&r.name) else { return };
+        let mut own = r.lua.app_data_mut::<Own>().expect("set at creation");
+        if !own.store_dirty {
+            return;
+        }
+        own.store_dirty = false;
+        let result = toml::to_string(&own.store).map_err(|e| e.to_string()).and_then(|t| {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            // Write a new file and rename it over the old one, so a crash never leaves half a file.
+            let tmp = path.with_extension("toml.tmp");
+            std::fs::write(&tmp, t).map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        });
+        if let Err(e) = result {
+            self.shared.log.borrow_mut().push(format!("[{}] could not save {}: {e}", r.name, path.display()));
+        }
+    }
+
+    /// Saves every resource's changed values (also done on each tick and on stop).
+    pub fn save_all(&self) {
+        for i in 0..self.resources.len() {
+            self.save_store(i);
+        }
+    }
+
+    fn new_state(
+        &self,
+        name: &str,
+        permissions: Option<BTreeSet<String>>,
+        store: BTreeMap<String, Stored>,
+    ) -> mlua::Result<Resource> {
         let lua = Lua::new();
         lua.set_memory_limit(self.limits.memory_bytes)?;
         let deadline = Rc::new(Cell::new(Instant::now() + self.limits.call_budget));
@@ -195,7 +334,7 @@ impl ScriptHost {
                 }
             });
         }
-        lua.set_app_data(Own { name: name.to_string(), ..Own::default() });
+        lua.set_app_data(Own { name: name.to_string(), permissions, store, ..Own::default() });
         lua.set_app_data(self.shared.clone());
         lua.globals().set("vicemp", api(&lua)?)?;
         // `print` goes to the server log too.
@@ -241,29 +380,86 @@ impl ScriptHost {
                 }
             }
         }
+        self.deliver();
+        self.save_all();
+    }
+
+    /// Asks every `playerConnecting` handler about a player trying to join. A handler refuses by
+    /// returning `false` or a reason (a string); the first refusal stands.
+    pub fn allow_connect(&mut self, name: &str, address: &str) -> Result<(), String> {
+        let mut refusal = None;
+        for i in 0..self.resources.len() {
+            for f in self.handlers(i, "playerConnecting") {
+                if refusal.is_some() {
+                    break;
+                }
+                if let Some(v) = self.call(i, "a playerConnecting handler", &f, (name.to_string(), address.to_string())) {
+                    match v.front() {
+                        Some(Value::Boolean(false)) => refusal = Some("refused by the server".to_string()),
+                        Some(Value::String(s)) => refusal = Some(text(&s.to_string_lossy())),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        self.deliver();
+        refusal.map_or(Ok(()), Err)
+    }
+
+    /// Asks every `playerChat` handler about a chat line; it is shown unless one returns `false`.
+    pub fn allow_chat(&mut self, id: u16, line: &str) -> bool {
+        let allow = self.ask("playerChat", |_| Ok((id, line.to_string())));
+        self.deliver();
+        allow
+    }
+
+    /// Runs the player command `/name` if a resource registered it with `vicemp.playerCommand`.
+    /// `false` when none did.
+    pub fn player_command(&mut self, id: u16, name: &str, args: &[String]) -> bool {
+        let handled = self.run_command(name, true, |lua| {
+            let mut v: Vec<Value> = vec![Value::Integer(id as i64)];
+            for a in args {
+                v.push(lua.create_string(a).map(Value::String).unwrap_or(Value::Nil));
+            }
+            MultiValue::from_iter(v)
+        });
+        self.deliver();
+        handled
     }
 
     pub fn player_joined(&mut self, id: u16, name: &str) {
         self.emit("playerJoin", |_| Ok((id, name.to_string())));
+        self.deliver();
     }
 
     /// `reason` is one of "quit", "timeout", "kicked", "replaced".
     pub fn player_left(&mut self, id: u16, reason: &str) {
         self.emit("playerLeave", |_| Ok((id, reason.to_string())));
+        self.deliver();
     }
 
     pub fn player_died(&mut self, id: u16, killer: Option<u16>) {
         self.emit("playerDeath", |_| Ok((id, killer)));
+        self.deliver();
     }
 
     /// Asks every `playerHit` handler; a hit stands unless one returns `false`.
     pub fn allow_hit(&mut self, attacker: u16, victim: u16, amount: u16) -> bool {
+        let allow = self.ask("playerHit", |_| Ok((attacker, victim, amount)));
+        self.deliver();
+        allow
+    }
+
+    /// Calls every handler of `event`; `false` when any returned `false`.
+    fn ask<A: mlua::IntoLuaMulti + Clone>(&mut self, event: &str, args: impl Fn(&Lua) -> mlua::Result<A>) -> bool {
         let mut allow = true;
         for i in 0..self.resources.len() {
-            for f in self.handlers(i, "playerHit") {
-                if let Some(v) = self.call(i, "a playerHit handler", &f, (attacker, victim, amount)) {
-                    if matches!(v.front(), Some(Value::Boolean(false))) {
-                        allow = false;
+            for f in self.handlers(i, event) {
+                if let Ok(a) = args(&self.resources[i].lua) {
+                    if let Some(v) = self.call(i, &format!("a {event} handler"), &f, a) {
+                        if matches!(v.front(), Some(Value::Boolean(false))) {
+                            allow = false;
+                        }
                     }
                 }
             }
@@ -273,21 +469,52 @@ impl ScriptHost {
 
     /// Runs the console command `name` if a resource registered it. `false` when none did.
     pub fn command(&mut self, name: &str, args: &[String]) -> bool {
+        let handled = self.run_command(name, false, |lua| {
+            args.iter().map(|a| lua.create_string(a).map(Value::String).unwrap_or(Value::Nil)).collect()
+        });
+        self.deliver();
+        handled
+    }
+
+    fn run_command(&mut self, name: &str, player: bool, args: impl Fn(&Lua) -> MultiValue) -> bool {
         for i in 0..self.resources.len() {
             let f = {
                 let lua = &self.resources[i].lua;
                 let own = lua.app_data_ref::<Own>().expect("set at creation");
-                own.commands.get(name).and_then(|k| lua.registry_value::<Function>(k).ok())
+                let table = if player { &own.player_commands } else { &own.commands };
+                table.get(name).and_then(|k| lua.registry_value::<Function>(k).ok())
             };
             if let Some(f) = f {
-                let lua = &self.resources[i].lua;
-                let args: MultiValue =
-                    args.iter().map(|a| lua.create_string(a).map(Value::String).unwrap_or(Value::Nil)).collect();
-                self.call(i, &format!("command {name}"), &f, args);
+                let a = args(&self.resources[i].lua);
+                self.call(i, &format!("command {name}"), &f, a);
                 return true;
             }
         }
         false
+    }
+
+    /// Delivers events resources emitted, in order, to every resource's handlers (the emitter's
+    /// own included). Handlers may emit more; past [`MAX_DELIVERIES`] in one go the rest are
+    /// dropped with a log line.
+    fn deliver(&mut self) {
+        let mut delivered = 0;
+        loop {
+            let batch = std::mem::take(&mut *self.shared.emitted.borrow_mut());
+            if batch.is_empty() {
+                return;
+            }
+            for (event, values) in batch {
+                if delivered == MAX_DELIVERIES {
+                    self.shared.log.borrow_mut().push(format!(
+                        "more than {MAX_DELIVERIES} emitted events in one go; dropped the rest (a loop between handlers?)"
+                    ));
+                    self.shared.emitted.borrow_mut().clear();
+                    return;
+                }
+                delivered += 1;
+                self.emit(&event, |lua| values.iter().map(|d| to_lua(lua, d)).collect::<mlua::Result<MultiValue>>());
+            }
+        }
     }
 
     /// Actions queued since the last call.
@@ -361,6 +588,138 @@ fn log_line(lua: &Lua, args: &MultiValue) -> mlua::Result<()> {
     Ok(())
 }
 
+/// An error unless the calling resource holds `permission`.
+fn need(lua: &Lua, permission: &str) -> mlua::Result<()> {
+    let own = lua.app_data_ref::<Own>().expect("set at creation");
+    match &own.permissions {
+        Some(p) if !p.contains(permission) => Err(mlua::Error::runtime(format!(
+            "resource {} lacks the {permission:?} permission (add it to permissions in its resource.toml)",
+            own.name
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn push(lua: &Lua, permission: &str, action: Action) -> mlua::Result<()> {
+    need(lua, permission)?;
+    shared(lua).actions.borrow_mut().push(action);
+    Ok(())
+}
+
+/// Event names resources may use: 1-64 letters, digits, `-`, `_`, `:` and `.`.
+fn valid_event_name(name: &str) -> bool {
+    (1..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c))
+}
+
+fn from_lua(v: &Value, depth: usize, count: &mut usize) -> mlua::Result<Data> {
+    *count += 1;
+    if *count > MAX_EMIT_VALUES {
+        return Err(mlua::Error::runtime("too many values to emit"));
+    }
+    Ok(match v {
+        Value::Nil => Data::Nil,
+        Value::Boolean(b) => Data::Bool(*b),
+        Value::Integer(i) => Data::Int(*i),
+        Value::Number(n) => Data::Num(*n),
+        Value::String(s) => Data::Str(s.to_str()?.to_string()),
+        Value::Table(t) => {
+            if depth >= MAX_EMIT_DEPTH {
+                return Err(mlua::Error::runtime("tables nested too deep to emit"));
+            }
+            let mut entries = Vec::new();
+            for pair in t.pairs::<Value, Value>() {
+                let (k, v) = pair?;
+                entries.push((from_lua(&k, depth + 1, count)?, from_lua(&v, depth + 1, count)?));
+            }
+            Data::Table(entries)
+        }
+        other => return Err(mlua::Error::runtime(format!("a {} cannot be emitted: plain data only", other.type_name()))),
+    })
+}
+
+fn to_lua(lua: &Lua, d: &Data) -> mlua::Result<Value> {
+    Ok(match d {
+        Data::Nil => Value::Nil,
+        Data::Bool(b) => Value::Boolean(*b),
+        Data::Int(i) => Value::Integer(*i),
+        Data::Num(n) => Value::Number(*n),
+        Data::Str(s) => Value::String(lua.create_string(s)?),
+        Data::Table(entries) => {
+            let t = lua.create_table()?;
+            for (k, v) in entries {
+                t.raw_set(to_lua(lua, k)?, to_lua(lua, v)?)?;
+            }
+            Value::Table(t)
+        }
+    })
+}
+
+/// The `vicemp.store` table: values kept for the resource across restarts.
+fn store_api(lua: &Lua) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.set(
+        "get",
+        lua.create_function(|lua, key: String| {
+            let own = lua.app_data_ref::<Own>().expect("set at creation");
+            Ok(match own.store.get(&key) {
+                None => Value::Nil,
+                Some(Stored::Bool(b)) => Value::Boolean(*b),
+                Some(Stored::Num(n)) => Value::Number(*n),
+                Some(Stored::Str(s)) => Value::String(lua.create_string(s)?),
+            })
+        })?,
+    )?;
+    t.set(
+        "set",
+        lua.create_function(|lua, (key, value): (String, Value)| {
+            if key.is_empty() || key.len() > MAX_STORE_KEY || key.chars().any(char::is_control) {
+                return Err(mlua::Error::runtime(format!("store keys are 1-{MAX_STORE_KEY} bytes of text")));
+            }
+            let stored = match value {
+                Value::Nil => None,
+                Value::Boolean(b) => Some(Stored::Bool(b)),
+                Value::Integer(i) => Some(Stored::Num(i as f64)),
+                Value::Number(n) if n.is_finite() => Some(Stored::Num(n)),
+                Value::String(s) => {
+                    let s = s.to_str()?.to_string();
+                    if s.len() > MAX_STORE_VALUE {
+                        return Err(mlua::Error::runtime(format!("stored text is at most {MAX_STORE_VALUE} bytes")));
+                    }
+                    Some(Stored::Str(s))
+                }
+                other => {
+                    return Err(mlua::Error::runtime(format!(
+                        "a {} cannot be stored: text, finite numbers, booleans, or nil to remove",
+                        other.type_name()
+                    )));
+                }
+            };
+            let mut own = lua.app_data_mut::<Own>().expect("set at creation");
+            match stored {
+                None => {
+                    own.store.remove(&key);
+                }
+                Some(v) => {
+                    if !own.store.contains_key(&key) && own.store.len() >= MAX_STORE_KEYS {
+                        return Err(mlua::Error::runtime(format!("a resource stores at most {MAX_STORE_KEYS} keys")));
+                    }
+                    own.store.insert(key, v);
+                }
+            }
+            own.store_dirty = true;
+            Ok(())
+        })?,
+    )?;
+    t.set(
+        "keys",
+        lua.create_function(|lua, ()| {
+            let own = lua.app_data_ref::<Own>().expect("set at creation");
+            lua.create_sequence_from(own.store.keys().cloned())
+        })?,
+    )?;
+    Ok(t)
+}
+
 fn player_table(lua: &Lua, p: &PlayerView) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     t.set("id", p.id)?;
@@ -399,8 +758,15 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
     t.set(
         "on",
         lua.create_function(|lua, (event, func): (String, Function)| {
-            if !EVENTS.contains(&event.as_str()) {
-                return Err(mlua::Error::runtime(format!("unknown event {event:?}; events: {}", EVENTS.join(", "))));
+            if !valid_event_name(&event) {
+                return Err(mlua::Error::runtime(format!(
+                    "{event:?} is not an event name (1-64 letters, digits, - _ : .); the server's events: {}",
+                    EVENTS.join(", ")
+                )));
+            }
+            // A built-in name in the wrong case is a typo that would never fire.
+            if let Some(real) = EVENTS.iter().find(|e| e.eq_ignore_ascii_case(&event) && **e != event) {
+                return Err(mlua::Error::runtime(format!("unknown event {event:?}: did you mean {real:?}?")));
             }
             let key = lua.create_registry_value(func)?;
             lua.app_data_mut::<Own>().expect("set at creation").handlers.entry(event).or_default().push(key);
@@ -418,6 +784,35 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
             Ok(())
         })?,
     )?;
+    t.set(
+        "playerCommand",
+        lua.create_function(|lua, (name, func): (String, Function)| {
+            if !valid_resource_name(&name) {
+                return Err(mlua::Error::runtime("command names are letters, digits, - and _"));
+            }
+            let key = lua.create_registry_value(func)?;
+            lua.app_data_mut::<Own>().expect("set at creation").player_commands.insert(name, key);
+            Ok(())
+        })?,
+    )?;
+    t.set(
+        "emit",
+        lua.create_function(|lua, (event, args): (String, MultiValue)| {
+            if !valid_event_name(&event) || EVENTS.contains(&event.as_str()) {
+                return Err(mlua::Error::runtime(format!("{event:?} cannot be emitted: use a name of your own")));
+            }
+            let mut count = 0;
+            let values = args.iter().map(|v| from_lua(v, 0, &mut count)).collect::<mlua::Result<Vec<_>>>()?;
+            let s = shared(lua);
+            if s.emitted.borrow().len() >= MAX_DELIVERIES {
+                return Err(mlua::Error::runtime("too many events emitted at once"));
+            }
+            s.emitted.borrow_mut().push((event, values));
+            Ok(())
+        })?,
+    )?;
+    t.set("store", store_api(lua)?)?;
+    t.set("hasPermission", lua.create_function(|lua, permission: String| Ok(need(lua, &permission).is_ok()))?)?;
     t.set("log", lua.create_function(|lua, args: MultiValue| log_line(lua, &args))?)?;
     t.set(
         "players",
@@ -441,11 +836,22 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
     t.set(
         "kick",
         lua.create_function(|lua, (id, reason): (u16, Option<String>)| {
-            let reason = text(reason.as_deref().unwrap_or(""));
-            shared(lua).actions.borrow_mut().push(Action::Kick { id, reason });
-            Ok(())
+            push(lua, "admin", Action::Kick { id, reason: text(reason.as_deref().unwrap_or("")) })
         })?,
     )?;
+    t.set(
+        "ban",
+        lua.create_function(|lua, (id, reason): (u16, Option<String>)| {
+            push(lua, "admin", Action::Ban { id, reason: text(reason.as_deref().unwrap_or("")) })
+        })?,
+    )?;
+    t.set(
+        "sendMessage",
+        lua.create_function(|lua, (to, message): (Option<u16>, String)| {
+            push(lua, "chat", Action::Message { to, text: text(&message) })
+        })?,
+    )?;
+    t.set("setWorld", lua.create_function(|lua, (id, world): (u16, u16)| push(lua, "players", Action::SetWorld { id, world }))?)?;
     t.set(
         "setTime",
         lua.create_function(|lua, (hours, minutes): (u16, Option<u16>)| {
@@ -453,16 +859,12 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
             if hours > 23 || minutes > 59 {
                 return Err(mlua::Error::runtime("setTime(hours 0-23, minutes 0-59)"));
             }
-            shared(lua).actions.borrow_mut().push(Action::SetTime { minutes: hours * 60 + minutes });
-            Ok(())
+            push(lua, "world", Action::SetTime { minutes: hours * 60 + minutes })
         })?,
     )?;
     t.set(
         "setWeather",
-        lua.create_function(|lua, weather: String| {
-            shared(lua).actions.borrow_mut().push(Action::SetWeather { weather: text(&weather) });
-            Ok(())
-        })?,
+        lua.create_function(|lua, weather: String| push(lua, "world", Action::SetWeather { weather: text(&weather) }))?,
     )?;
     t.set(
         "setPosition",
@@ -470,16 +872,12 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
             if ![x, y, z].iter().all(|v| v.is_finite()) {
                 return Err(mlua::Error::runtime("setPosition(id, x, y, z) takes finite numbers"));
             }
-            shared(lua).actions.borrow_mut().push(Action::Teleport { id, pos: [x, y, z] });
-            Ok(())
+            push(lua, "players", Action::Teleport { id, pos: [x, y, z] })
         })?,
     )?;
     t.set(
         "setHealth",
-        lua.create_function(|lua, (id, health): (u16, u16)| {
-            shared(lua).actions.borrow_mut().push(Action::SetHealth { id, health });
-            Ok(())
-        })?,
+        lua.create_function(|lua, (id, health): (u16, u16)| push(lua, "players", Action::SetHealth { id, health }))?,
     )?;
     t.set("setTimeout", lua.create_function(|lua, (ms, f): (f64, Function)| add_timer(lua, ms, f, false))?)?;
     t.set("setInterval", lua.create_function(|lua, (ms, f): (f64, Function)| add_timer(lua, ms, f, true))?)?;
