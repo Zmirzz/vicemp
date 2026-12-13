@@ -2,8 +2,13 @@
 rem Runs Vodka for ViceMP testing with its own data folder, so test runs never read or write
 rem your normal game saves or Vodka settings.
 rem
-rem   set VODKA_EXE=C:\path\to\vodka.exe
 rem   scripts\vodka-test.cmd [the arguments you normally give vodka.exe, passed through unchanged]
+rem
+rem vodka.exe, the game folder and the cache folder come from the Vodka launcher's settings
+rem (%APPDATA%\app.skuza.vodka\launcher-config.json: larpExe, gameDir, cacheDir) unless
+rem VODKA_EXE, LARP_GAME_DIR or LARP_CACHE_DIR are already set. The launcher's dataDir, which
+rem holds your saves, is never used. The cache holds only derived data (shaders, the mapped
+rem image), so sharing it just avoids rebuilding it.
 rem
 rem Vodka keeps saves in <data folder>\<title id>\saves and takes the data folder from
 rem LARP_DATA_DIR when it is set (Vodka crates/larp-core/src/config.rs). This script sets it to
@@ -11,6 +16,14 @@ rem %LOCALAPPDATA%\vicemp\test-data, loads vicemp.dll from %LOCALAPPDATA%\vicemp
 rem (LARP_MODS_DIR) instead of Vodka's own mods folder, and changes nothing else.
 rem The test profile starts with no saves and default Vodka settings.
 setlocal
+
+set "LAUNCHER_CFG=%APPDATA%\app.skuza.vodka\launcher-config.json"
+if exist "%LAUNCHER_CFG%" (
+  for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -Command "$p=(Get-Content -Raw -LiteralPath $env:LAUNCHER_CFG | ConvertFrom-Json).paths; 'CFG_EXE='+$p.larpExe; 'CFG_GAME='+$p.gameDir; 'CFG_CACHE='+$p.cacheDir"`) do set "%%A=%%B"
+)
+if not defined VODKA_EXE if defined CFG_EXE set "VODKA_EXE=%CFG_EXE%"
+if not defined LARP_GAME_DIR if defined CFG_GAME set "LARP_GAME_DIR=%CFG_GAME%"
+if not defined LARP_CACHE_DIR if defined CFG_CACHE set "LARP_CACHE_DIR=%CFG_CACHE%"
 
 if not defined VODKA_EXE (
   echo usage: set VODKA_EXE=C:\path\to\vodka.exe
@@ -59,6 +72,8 @@ copy /y "%DLL%" "%LARP_MODS_DIR%\vicemp.dll" >nul || exit /b 1
 
 echo Test data folder: %LARP_DATA_DIR%
 echo Test mods folder: %LARP_MODS_DIR%
+echo Game folder:      %LARP_GAME_DIR%
+if defined LARP_CACHE_DIR echo Cache folder:     %LARP_CACHE_DIR%
 echo Paths Vodka will use:
 "%VODKA%" config
 

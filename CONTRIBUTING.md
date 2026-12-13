@@ -23,10 +23,13 @@ own saves or Vodka settings:
 
 ```bat
 cargo build --release -p vicemp-client
-set VODKA_EXE=C:\path\to\vodka.exe
-set LARP_GAME_DIR=C:\path\to\your\game
 scripts\vodka-test.cmd [the arguments you normally give vodka.exe]
 ```
+
+`vodka.exe`, the game folder and the cache folder are read from the Vodka launcher's settings
+(`%APPDATA%\app.skuza.vodka\launcher-config.json`: `larpExe`, `gameDir`, `cacheDir`); set
+`VODKA_EXE`, `LARP_GAME_DIR` or `LARP_CACHE_DIR` to override them. The launcher's `dataDir`,
+which holds your saves, is never used. The shared cache holds only derived data.
 
 It sets `LARP_DATA_DIR` to `%LOCALAPPDATA%\vicemp\test-data` (saves and settings of the test
 profile, which starts with no save) and `LARP_MODS_DIR` to `%LOCALAPPDATA%\vicemp\test-mods`
