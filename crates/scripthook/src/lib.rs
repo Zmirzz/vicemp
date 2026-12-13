@@ -191,6 +191,19 @@ impl Host {
         unsafe { (self.api.native_exists.expect("checked"))(engine_hash(name)) != 0 }
     }
 
+    /// Registers `f` for key events from the game window: `(virtual key, 1 down / 0 up)`, key
+    /// repeat as more downs, on the window's thread (`shvi.h`: "Don't call natives from it").
+    ///
+    /// # Safety
+    /// `f` must not call natives and must be safe to run on another thread; `user` stays valid for
+    /// the plugin's life.
+    pub unsafe fn keyboard_register(&self, f: KeyboardFn, user: *mut c_void) -> Result<(), c_int> {
+        let Some(register) = self.api.keyboard_register else { return Err(SHVI_E_UNSUPPORTED) };
+        // SAFETY: the caller's contract; arguments as the header documents them.
+        let rc = unsafe { register(f, user) };
+        if rc == SHVI_OK { Ok(()) } else { Err(rc) }
+    }
+
     pub(crate) fn api(&self) -> &'static ApiPrefix {
         self.api
     }

@@ -26,6 +26,7 @@ with a reproducible test and a recorded result. Nothing game-side is verified ye
 | ReadLocalPlayer, CreateRemotePlayer, WriteTransform, DestroyEntity, ReadHealth, WriteHealth, DamageLocalPlayer | in the ScriptHook VI session experiment only (`apps/client/src/session.rs`) | Two-player session with combat, 2026-12-13 (§5): position, create, move, health and damage seen working; facing set but not checked |
 | SetWorldTime, SetWeather | in the session experiment, when bound | Natives run in game by ScriptHook VI's trainer; not yet seen through ViceMP |
 | TeleportLocalPlayer, SetLocalHealth | in the session experiment (health: when bound) | `SET_ENTITY_COORDS` on the player and `SET_ENTITY_HEALTH` ran in game for ScriptHook VI's trainer (teleports, heal, kill); not yet seen through ViceMP. A far teleport does not wait for the area to load; reviving a dead player this way is untested |
+| Chat box (not a `Capability`: `apps/client/src/chat.rs`) | in the session experiment, when the host offers it | Drawn through ScriptHook VI's `UI_DRAW_TEXT` / `UI_DRAW_RECT` (its own draw list, which its trainer menu uses), typing through its keyboard callback and `input_block` (ABI 1.11), `notify` as the fallback. Not yet seen through ViceMP; the session log says which parts the host offered |
 | everything else (vehicles, objects, animations, weapons, …) | no | Nothing verified |
 
 `VodkaAdapter` itself still reports only DetectBuild; the rest is the opt-in session experiment's

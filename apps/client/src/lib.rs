@@ -19,6 +19,7 @@
 //! Both loaders call `LoadLibrary`, so `DllMain` runs under the loader lock: it only starts a
 //! thread.
 
+pub mod chat;
 pub mod log;
 pub mod probe;
 pub mod session;
@@ -345,13 +346,15 @@ mod shvi_entry_state {
 /// ScriptHook VI entry points (`shvi.h`: `shvi_plugin_load`, a tick callback).
 #[cfg(windows)]
 mod shvi_entry {
-    use super::session::{self, Features, PedOps, Runner, ToNet};
+    use super::chat::{Draw, Key};
+    use super::session::{self, Features, PedOps, Runner, ToNet, Ui};
     use super::shvi_entry_state::READ_PLAYER;
     use super::spawn::{self, Ref, Stage, World};
     use super::{PLAYER, READ_PLAYER_AFTER_TICKS, READ_PLAYER_EVERY_TICKS, SHVI};
+    use std::collections::VecDeque;
     use std::ffi::{c_int, c_void};
-    use std::sync::OnceLock;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, OnceLock};
     use vicemp_scripthook::{
         ACTION_NATIVES, ApiPrefix, EntityRef, Fiber, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SESSION_NATIVES,
         SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED, SHVI_OK, SPAWN_PED_NATIVES, ScriptApi, Shared, model_key, status_text,
@@ -450,6 +453,56 @@ mod shvi_entry {
         fiber: Fiber<'a>,
         model: u64,
         features: Features,
+        ui: Ui,
+    }
+
+    /// Key events from the game window for the session fiber. Bounded: keys pressed while nothing
+    /// takes them (before the session starts) are dropped.
+    static KEYS: Mutex<VecDeque<Key>> = Mutex::new(VecDeque::new());
+    const MAX_KEYS: usize = 256;
+    static KEYBOARD: AtomicBool = AtomicBool::new(false);
+
+    /// ScriptHook VI's keyboard callback, on the game window's thread: no natives. Each key down
+    /// is queued with the character(s) it types under the current layout and Shift state
+    /// (`ToUnicode` with flag 4: the keyboard state is left as it was).
+    unsafe extern "C" fn on_key(vk: u32, is_down: c_int, _user: *mut c_void) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode};
+        if is_down == 0 {
+            return;
+        }
+        let mut state = [0u8; 256];
+        let mut buf = [0u16; 8];
+        // SAFETY: valid buffers of the sizes passed; these calls only read the calling thread's
+        // keyboard state.
+        let n = unsafe {
+            if GetKeyboardState(state.as_mut_ptr()) == 0 {
+                0
+            } else {
+                let scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+                ToUnicode(vk, scan, state.as_ptr(), buf.as_mut_ptr(), buf.len() as i32, 4)
+            }
+        };
+        let Ok(mut q) = KEYS.lock() else { return };
+        if q.len() + 4 > MAX_KEYS {
+            return;
+        }
+        q.push_back(Key::Down(vk));
+        if n > 0 {
+            for c in char::decode_utf16(buf[..n as usize].iter().copied()).flatten() {
+                q.push_back(Key::Char(c));
+            }
+        }
+    }
+
+    /// What the host offers for chat. The draw names are ScriptHook VI's own, so `native_exists`
+    /// may or may not list them; the log line says which.
+    fn chat_ui(host: &Host, fiber: &Fiber) -> Ui {
+        Ui {
+            draw: host.native_exists("UI_DRAW_TEXT") && host.native_exists("UI_DRAW_RECT"),
+            keyboard: KEYBOARD.load(Ordering::Acquire),
+            block: fiber.has_input_block(),
+            notify: fiber.has_notify(),
+        }
     }
 
     /// Which of the session's optional natives this build binds.
@@ -559,6 +612,29 @@ mod shvi_entry {
                 .filter(|(name, _)| n.ped_is(name, me) == Some(true))
                 .fold(0, |m, (_, bit)| m | bit)
         }
+        fn ui(&self) -> Ui {
+            self.ui
+        }
+        fn take_keys(&mut self) -> Vec<Key> {
+            // Never wait on the window thread from the game thread: a busy lock skips this tick.
+            match KEYS.try_lock() {
+                Ok(mut q) => q.drain(..).collect(),
+                Err(_) => Vec::new(),
+            }
+        }
+        fn draw(&mut self, item: &Draw) {
+            let n = self.fiber.natives();
+            match item {
+                Draw::Rect { pos, size, rgba } => n.ui_draw_rect(*pos, *size, *rgba),
+                Draw::Text { text, pos, scale, rgba } => n.ui_draw_text(text, *pos, *scale, 0, *rgba, 0),
+            }
+        }
+        fn block_keyboard(&mut self) -> bool {
+            matches!(self.fiber.block_keyboard(), Some(Ok(())))
+        }
+        fn notify(&mut self, text: &str) {
+            self.fiber.notify(text, 0);
+        }
     }
 
     /// The session fiber: waits for the plugin thread's link and a loaded world, then polls the
@@ -578,7 +654,11 @@ mod shvi_entry {
         let _ = link.to_net.send(ToNet::Log(format!("session: in the world; joining {} as {}", link.server, link.cfg.name)));
         let features = HOST.get().map(session_features).unwrap_or_default();
         let _ = link.to_net.send(ToNet::Log(format!("session: optional natives bound: {features:?}")));
-        let mut runner = Runner::new(link.cfg.clone(), FiberPeds { fiber, model: model_key(spawn::MODEL_NAME), features });
+        let ui = HOST.get().map(|h| chat_ui(h, &fiber)).unwrap_or_default();
+        if let Ok(mut q) = KEYS.lock() {
+            q.clear(); // keys typed before joining are not chat
+        }
+        let mut runner = Runner::new(link.cfg.clone(), FiberPeds { fiber, model: model_key(spawn::MODEL_NAME), features, ui });
         loop {
             if HOST.get().is_none_or(|h| h.is_blocked()) {
                 let _ = link.to_net.send(ToNet::Log("session: ScriptHook VI's online guard latched; leaving".into()));
@@ -611,6 +691,11 @@ mod shvi_entry {
             return;
         }
         let api = *SCRIPT.get_or_init(|| api);
+        // SAFETY: `on_key` calls no natives and only takes a short lock; no user data.
+        match unsafe { host.keyboard_register(on_key, std::ptr::null_mut()) } {
+            Ok(()) => KEYBOARD.store(true, Ordering::Release),
+            Err(rc) => host.log(&format!("ViceMP: no chat typing: keyboard_register refused: {}", status_text(rc))),
+        }
         // SAFETY: `module` is in this DLL; the fiber takes no user data.
         match unsafe { api.script_register(module, session_fiber, std::ptr::null_mut()) } {
             Ok(()) => {

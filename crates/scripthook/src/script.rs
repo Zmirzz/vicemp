@@ -14,7 +14,7 @@
 //! None of this has run under Vodka yet; ScriptHook VI's own records are from another layer
 //! (RESEARCH.md §10).
 
-use std::ffi::{c_int, c_void};
+use std::ffi::{CString, c_char, c_int, c_void};
 
 use crate::{ApiPrefix, EntityRef, Host, HostError, Natives, SHVI_OK};
 
@@ -29,13 +29,20 @@ pub struct ApiThrough112 {
     _abi_1_6_to_1_9: [usize; 11],
     /// 1.10
     pub script_owner_tick: Option<unsafe extern "C" fn() -> c_int>,
-    /// 1.11 `input_block`, `notify`, `texture_load`, `draw_image`.
-    _abi_1_11: [usize; 4],
+    /// 1.11: keeps keys (and pad navigation) from the game for this frame only.
+    pub input_block: Option<unsafe extern "C" fn(flags: u32) -> c_int>,
+    /// 1.11: a short message in a corner of the screen, UTF-8, any thread.
+    pub notify: Option<unsafe extern "C" fn(utf8: *const c_char, duration_ms: i32) -> c_int>,
+    /// 1.11 `texture_load`, `draw_image`.
+    _abi_1_11_rest: [usize; 2],
     /// 1.12
     pub ped_create: Option<
         unsafe extern "C" fn(model: u64, x: f32, y: f32, z: f32, heading: f32, timeout_ms: u32, out: *mut EntityRef) -> c_int,
     >,
 }
+
+/// `SHVI_INPUT_BLOCK_KEYBOARD` (`shvi.h`, ABI 1.11).
+pub const INPUT_BLOCK_KEYBOARD: u32 = 0x1;
 
 /// The table size a host must report for `ped_create` to exist (`SHVI_API_HAS(api, ped_create)`).
 pub const THROUGH_112_SIZE: usize = std::mem::offset_of!(ApiThrough112, ped_create) + std::mem::size_of::<usize>();
@@ -116,6 +123,35 @@ impl<'a> Fiber<'a> {
     pub fn natives(&self) -> Natives<'a> {
         // SAFETY: a script fiber is a script callback, where the host allows natives (shvi.h).
         unsafe { Natives::in_tick(&self.api.host) }
+    }
+
+    /// `input_block(SHVI_INPUT_BLOCK_KEYBOARD)`: the game reads no keys this frame; the plugin's own
+    /// keyboard callback still gets them. Call on every tick it should last. `Err` holds the host's
+    /// status (`SHVI_E_UNSUPPORTED` where it cannot block); `None` when the host lacks the call.
+    pub fn block_keyboard(&self) -> Option<Result<(), c_int>> {
+        let f = self.api.api.input_block?;
+        // SAFETY: in a fiber (a script callback); the flag is the header's SHVI_INPUT_BLOCK_KEYBOARD.
+        let rc = unsafe { f(INPUT_BLOCK_KEYBOARD) };
+        Some(if rc == SHVI_OK { Ok(()) } else { Err(rc) })
+    }
+
+    /// Whether the host has `input_block` (ABI 1.11).
+    pub fn has_input_block(&self) -> bool {
+        self.api.api.input_block.is_some()
+    }
+
+    /// Whether the host has `notify` (ABI 1.11).
+    pub fn has_notify(&self) -> bool {
+        self.api.api.notify.is_some()
+    }
+
+    /// `notify`: shows `text` in a corner of the screen for about `ms` (0: the host's default).
+    /// `false` when the host lacks the call or refused it.
+    pub fn notify(&self, text: &str, ms: i32) -> bool {
+        let Some(f) = self.api.api.notify else { return false };
+        let Ok(c) = CString::new(text.replace('\0', "")) else { return false };
+        // SAFETY: `c` is a valid NUL-terminated string for the call; the host copies it.
+        unsafe { f(c.as_ptr(), ms) == SHVI_OK }
     }
 
     /// `ped_create`: a ped of `model` at `pos` facing `heading` (radians). Waits in the fiber until
@@ -207,6 +243,8 @@ mod tests {
         // 4 pointers (1.11), ped_create (1.12).
         assert_eq!(std::mem::offset_of!(ApiThrough112, script_owner_tick), 248);
         assert_eq!(std::mem::offset_of!(ApiThrough112, ped_create), 288);
+        assert_eq!(std::mem::offset_of!(ApiThrough112, input_block), 256, "first of 1.11");
+        assert_eq!(std::mem::offset_of!(ApiThrough112, notify), 264);
         assert_eq!(THROUGH_112_SIZE, 296);
         assert_eq!(std::mem::size_of::<EntityRef>(), 16);
     }

@@ -209,6 +209,27 @@ impl<'a> Natives<'a> {
         self.call("SET_ENTITY_HEALTH", &[e.lo, e.hi, health as i64 as u64, 0, 0, 0, 0]);
     }
 
+    /// `UI_DRAW_TEXT(utf8, x, y, scale, font, rgba, align)`: ScriptHook VI's engine contract name
+    /// for its shared draw list (`sdk/include/shvi/vi_ui.hpp`; bound in
+    /// `src/games/gta6/gta6_profile.cpp` "UI_DRAW_RECT/UI_DRAW_TEXT bound to the shared draw list"),
+    /// not a game native. Coordinates 0..1 from the top left; `rgba` 0xRRGGBBAA; `align` 0 left,
+    /// 1 centre, 2 right; font 0 regular, 1 bold. Drawn for this tick only. The host copies the text
+    /// (`src/engine/draw.h`, `AddText`: "the text is copied").
+    pub fn ui_draw_text(&self, text: &str, pos: [f32; 2], scale: f32, font: i32, rgba: u32, align: i32) {
+        let Ok(c) = std::ffi::CString::new(text.replace('\0', "")) else { return };
+        let f = |v: f32| v.to_bits() as u64;
+        self.call(
+            "UI_DRAW_TEXT",
+            &[c.as_ptr() as u64, f(pos[0]), f(pos[1]), f(scale), font as i64 as u64, rgba as u64, align as i64 as u64],
+        );
+    }
+
+    /// `UI_DRAW_RECT(x, y, w, h, rgba)`: a filled rectangle this tick, like [`Self::ui_draw_text`].
+    pub fn ui_draw_rect(&self, pos: [f32; 2], size: [f32; 2], rgba: u32) {
+        let f = |v: f32| v.to_bits() as u64;
+        self.call("UI_DRAW_RECT", &[f(pos[0]), f(pos[1]), f(size[0]), f(size[1]), rgba as u64]);
+    }
+
     /// `GET_ENTITY_HEADING(entity)`: radians (see [`SESSION_OPTIONAL_NATIVES`]).
     pub fn entity_heading(&self, e: EntityRef) -> f32 {
         f32::from_bits(self.call("GET_ENTITY_HEADING", &[e.lo, e.hi])[0] as u32)
@@ -328,6 +349,24 @@ mod tests {
         assert_eq!(calls[0], (engine_hash("PLAYER_PED_ID"), vec![]));
         assert_eq!(calls[2], (engine_hash("GET_ENTITY_COORDS"), vec![0x11, 0x22, 1]));
         assert_eq!(calls[3], (engine_hash("GET_ENTITY_ROTATION"), vec![0x11, 0x22, u64::MAX]), "ints sign-extend");
+    }
+
+    #[test]
+    fn ui_draw_calls_push_the_contract_cells() {
+        let host = host();
+        // SAFETY: the fake host accepts calls anywhere.
+        let n = unsafe { Natives::in_tick(&host) };
+        CALLS.with(|c| c.borrow_mut().clear());
+        n.ui_draw_rect([0.1, 0.2], [0.3, 0.4], 0x0000_0080);
+        n.ui_draw_text("hi", [0.5, 0.25], 0.35, 1, 0xFFFF_FFFF, 2);
+        let calls = CALLS.with(|c| c.borrow().clone());
+        let f = |v: f32| v.to_bits() as u64;
+        assert_eq!(calls[0], (engine_hash("UI_DRAW_RECT"), vec![f(0.1), f(0.2), f(0.3), f(0.4), 0x80]));
+        let (h, cells) = &calls[1];
+        assert_eq!(*h, engine_hash("UI_DRAW_TEXT"));
+        assert_eq!(cells.len(), 7, "utf8, x, y, scale, font, rgba, align");
+        assert_eq!(&cells[1..], &[f(0.5), f(0.25), f(0.35), 1, 0xFFFF_FFFF, 2]);
+        assert_ne!(cells[0], 0, "a pointer to the text");
     }
 
     #[test]

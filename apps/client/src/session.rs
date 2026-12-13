@@ -43,6 +43,12 @@
 //!   a session run shows which getters report anything. Other games do not show them yet: no native
 //!   that makes a ped do these has been checked.
 //!
+//! - **Chat**: incoming lines go to `vicemp.log` and the chat box ([`crate::chat`]), drawn every tick
+//!   through ScriptHook VI's `UI_DRAW_RECT` / `UI_DRAW_TEXT` (its own draw list, which its trainer
+//!   menu uses). Typing uses its keyboard callback and `input_block` to keep keys from the game
+//!   while the box is open. Without the draw names lines go to `notify`; without the keyboard or
+//!   the input block the box does not open. None of it has been seen through ViceMP yet.
+//!
 //! Every native past create, move and delete is optional: [`PedOps`] answers `None` or `false` when
 //! it is not bound in the running build, and the matching capability is then left out.
 
@@ -53,6 +59,7 @@ use vicemp_game_api::{
 };
 use vicemp_protocol::{TransformState, Vitals};
 
+use crate::chat::{ChatUi, Draw, Key};
 use crate::spawn::Ref;
 
 /// Minimum time between two moves of the same ped.
@@ -79,6 +86,19 @@ pub struct Features {
     pub block_events: bool,
     /// Action flag bits whose getter is bound.
     pub actions: u16,
+}
+
+/// What the host offers for chat (see the module docs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ui {
+    /// `UI_DRAW_RECT` and `UI_DRAW_TEXT` are bound.
+    pub draw: bool,
+    /// Key events arrive (`keyboard_register`).
+    pub keyboard: bool,
+    /// Keys can be kept from the game (`input_block`).
+    pub block: bool,
+    /// `notify` exists.
+    pub notify: bool,
 }
 
 /// The ScriptHook VI calls the adapter makes, all in the session's script fiber.
@@ -113,6 +133,23 @@ pub trait PedOps {
     fn set_weather(&mut self, hash: u32);
     /// The local player's action flags, for the bound getters only.
     fn player_actions(&mut self) -> u16;
+
+    /// What the host offers for chat. None by default.
+    fn ui(&self) -> Ui {
+        Ui::default()
+    }
+    /// Key events since the last call, in order.
+    fn take_keys(&mut self) -> Vec<Key> {
+        Vec::new()
+    }
+    /// Draws one item for this tick.
+    fn draw(&mut self, _item: &Draw) {}
+    /// Keeps keys from the game for this tick; `false` when it cannot.
+    fn block_keyboard(&mut self) -> bool {
+        false
+    }
+    /// A short message in a corner of the screen.
+    fn notify(&mut self, _text: &str) {}
 }
 
 struct Ped {
@@ -621,14 +658,24 @@ pub fn run_network(
 pub struct Runner<P: PedOps> {
     pub session: ClientSession,
     pub game: ShviGame<P>,
+    pub chat: ChatUi,
     start: Instant,
     last_status: Instant,
+    /// The chat mode was logged.
+    chat_mode_logged: bool,
 }
 
 impl<P: PedOps> Runner<P> {
     pub fn new(cfg: ClientConfig, ops: P) -> Self {
         let now = Instant::now();
-        Self { session: ClientSession::new(cfg), game: ShviGame::new(ops), start: now, last_status: now }
+        Self {
+            session: ClientSession::new(cfg),
+            game: ShviGame::new(ops),
+            chat: ChatUi::default(),
+            start: now,
+            last_status: now,
+            chat_mode_logged: false,
+        }
     }
 
     fn now_us(&self) -> u64 {
@@ -643,9 +690,11 @@ impl<P: PedOps> Runner<P> {
         }
         self.game.set_now(now);
         let local = self.game.read_local();
+        let in_world = local.is_ok();
         for b in self.session.poll(now, &mut WithLocal { game: &mut self.game, local }) {
             let _ = out.send(ToNet::Send(b));
         }
+        self.step_chat(now, in_world, out);
         for l in self.session.take_log().into_iter().chain(self.game.take_log()) {
             let _ = out.send(ToNet::Log(format!("session: {l}")));
         }
@@ -675,6 +724,52 @@ impl<P: PedOps> Runner<P> {
                 k.health_set,
                 c.actions
             )));
+        }
+    }
+
+    /// Chat: keys, incoming lines, and drawing the box.
+    fn step_chat(&mut self, now: u64, in_world: bool, out: &Sender<ToNet>) {
+        let ui = self.game.ops.ui();
+        let joined = matches!(self.session.phase(), vicemp_client_core::Phase::Joined { .. });
+        let can_type = ui.draw && ui.keyboard && ui.block && joined && in_world;
+        if !self.chat_mode_logged {
+            self.chat_mode_logged = true;
+            let shown = if ui.draw {
+                "chat box"
+            } else if ui.notify {
+                "notifications"
+            } else {
+                "the log only"
+            };
+            let typing = if ui.draw && ui.keyboard && ui.block { "T to type" } else { "no typing" };
+            let _ = out.send(ToNet::Log(format!("session: chat shown in {shown}, {typing} ({ui:?})")));
+        }
+        for key in self.game.ops.take_keys() {
+            if let Some(line) = self.chat.key(key, can_type) {
+                self.session.say(&line);
+            }
+        }
+        if !can_type {
+            self.chat.close();
+        }
+        for line in self.session.take_chat() {
+            let shown = match &line.from {
+                Some(name) => format!("{name}: {}", line.text),
+                None => line.text.clone(),
+            };
+            let _ = out.send(ToNet::Log(format!("chat: {shown}")));
+            if !ui.draw && ui.notify {
+                self.game.ops.notify(&shown);
+            }
+            self.chat.push(line.from, &line.text, now);
+        }
+        if self.chat.is_open() {
+            self.game.ops.block_keyboard();
+        }
+        if ui.draw && in_world {
+            for item in self.chat.draw(now) {
+                self.game.ops.draw(&item);
+            }
         }
     }
 
@@ -709,6 +804,11 @@ mod tests {
         clock: Option<(i32, i32)>,
         weather: Option<u32>,
         actions: u16,
+        ui: Ui,
+        keys: Vec<Key>,
+        drawn: Vec<Draw>,
+        blocked_ticks: u32,
+        notes: Vec<String>,
     }
 
     impl PedOps for Fake {
@@ -787,6 +887,22 @@ mod tests {
         }
         fn player_actions(&mut self) -> u16 {
             self.actions
+        }
+        fn ui(&self) -> Ui {
+            self.ui
+        }
+        fn take_keys(&mut self) -> Vec<Key> {
+            std::mem::take(&mut self.keys)
+        }
+        fn draw(&mut self, item: &Draw) {
+            self.drawn.push(item.clone());
+        }
+        fn block_keyboard(&mut self) -> bool {
+            self.blocked_ticks += 1;
+            true
+        }
+        fn notify(&mut self, text: &str) {
+            self.notes.push(text.to_string());
         }
     }
 
@@ -1000,7 +1116,12 @@ mod tests {
             .map(|(name, pos)| {
                 let mut cfg = ClientConfig::new(name);
                 cfg.game_build = vicemp_protocol::parse_build_id("b99f876b74d4a77f").unwrap();
-                Runner::new(cfg, Fake { owner_every: 1, pos: Some(pos), features: ALL, me: (200, 200), ..Fake::default() })
+                let ui = if name == "alpha" {
+                    Ui { draw: true, keyboard: true, block: true, notify: true }
+                } else {
+                    Ui { notify: true, ..Ui::default() }
+                };
+                Runner::new(cfg, Fake { owner_every: 1, pos: Some(pos), features: ALL, me: (200, 200), ui, ..Fake::default() })
             })
             .collect();
         let channels: Vec<_> = (0..2).map(|_| std::sync::mpsc::channel::<ToNet>()).collect();
@@ -1008,7 +1129,18 @@ mod tests {
         let start = Instant::now();
         let mut logs: Vec<String> = Vec::new();
         let mut hurt = false;
+        let (mut opened, mut typed) = (false, false);
         while start.elapsed() < Duration::from_millis(3000) {
+            use crate::chat::vk;
+            if !opened && start.elapsed() > Duration::from_millis(1000) {
+                // Alpha opens the chat box, then (some ticks later) types "gg" and sends it.
+                opened = true;
+                runners[0].game.ops.keys = vec![Key::Down(vk::T), Key::Char('t')];
+            }
+            if !typed && start.elapsed() > Duration::from_millis(1200) {
+                typed = true;
+                runners[0].game.ops.keys = vec![Key::Char('g'), Key::Down(0x47), Key::Char('g'), Key::Down(vk::RETURN)];
+            }
             let now = start.elapsed().as_micros() as u64;
             if start.elapsed() > Duration::from_millis(1500) {
                 runners[1].game.ops.pos = Some([25.0, 0.0, 5.0]); // bravo walks 5 m
@@ -1055,6 +1187,17 @@ mod tests {
         assert_eq!(b.ops.me.0, 160, "bravo took alice's hit: {logs:?}");
         assert_eq!(a.ops.peds_health.values().next().unwrap().0, 120, "alice's copy shows bravo's report");
         assert_eq!(server.metrics.hits_forwarded, 1);
+        // Chat: alpha's box drew the line; bravo, without the draw names, got a notification.
+        assert!(
+            a.ops.drawn.iter().any(|d| matches!(d, Draw::Text { text, .. } if text == "alpha: gg")),
+            "{:?}",
+            a.ops.drawn.iter().rev().take(5).collect::<Vec<_>>()
+        );
+        assert!(a.ops.blocked_ticks >= 1, "keys were kept from the game while typing");
+        assert_eq!(b.ops.notes, ["alpha: gg"]);
+        assert!(b.ops.drawn.is_empty(), "bravo cannot draw");
+        assert!(logs.iter().any(|l| l == "chat: alpha: gg"), "{logs:?}");
+        assert!(logs.iter().any(|l| l.contains("chat shown in notifications, no typing")), "{logs:?}");
     }
 
     #[test]

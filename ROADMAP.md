@@ -92,8 +92,13 @@ Client scripts only sandboxed, never native.
 - [x] Per-resource memory cap and per-call time budget; sandbox with no file, process or network
 - [x] Events (join, leave, death, hit with veto), world reads, kick, time, weather, timers, console
       commands; `docs/scripting.md`; tested with the real server and simulated players
-- [ ] Cross-resource events, permissions per resource
-- [ ] Anything shown to players (chat, messages): needs a verified way to draw text in the game
+- [x] Cross-resource events (`vicemp.emit`), permissions per resource (`resource.toml`)
+- [x] Chat (protocol 3 events 14-15): rate-limited, `/commands` for resources, `playerChat` filter,
+      server messages; bans (`bans.toml`), `playerConnecting` refusals, worlds (`setWorld`),
+      spawn points, `vicemp.store` key-value storage. Tested with the real server and simulated
+      players
+- [ ] Chat box in the game: built on ScriptHook VI's `UI_DRAW_TEXT` / `UI_DRAW_RECT` draw list,
+      keyboard callback and `input_block` (with `notify` as a fallback); not run yet
 - [ ] Client scripts (sandboxed, never native)
 
 ## Phase 4: hardening
