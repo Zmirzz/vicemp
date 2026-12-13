@@ -93,6 +93,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "vicemp-game-api"
+version = "0.1.0"
+dependencies = [
+ "vicemp-protocol",
+]
+
+[[package]]
+name = "vicemp-game-api-mock"
+version = "0.1.0"
+dependencies = [
+ "vicemp-game-api",
+]
+
+[[package]]
 name = "vicemp-protocol"
 version = "0.1.0"
 dependencies = [
