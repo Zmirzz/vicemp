@@ -86,6 +86,34 @@ foreach ($f in $files) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
     Copy-Item -LiteralPath $src -Destination $dst
 }
+
+# ---- natives ViceMP needs beyond the default table -----------------------------------------
+# The default table binds only behaviour-checked names. ViceMP's spawn-ped experiment also needs
+# three names ScriptHook VI's trainer calls in game (docs/TRAINER.md §3; trainer.hpp:1209-1210).
+# They are copied unchanged from ScriptHook VI's own full table (nativedb/db/<build>/
+# native_table_full.json, which its docs say to install for the trainer); the loader still binds a
+# name only when the handler id at its RVA matches (docs/NATIVEDB.md §5).
+$extraNatives = @('DOES_ENTITY_EXIST', 'SET_ENTITY_AS_MISSION_ENTITY', 'DELETE_PED')
+$tablePath = Join-Path $bundle "shvi\natives\$Build.json"
+$full = Get-Content -LiteralPath (Join-Path $Source "nativedb\db\$Build\native_table_full.json")
+$table = [IO.File]::ReadAllText($tablePath)
+$nl = if ($table.Contains("`r`n")) { "`r`n" } else { "`n" }
+$marker = '"natives": {'
+$at = $table.IndexOf($marker)
+if ($at -lt 0) { Fail "no `"natives`" object in $tablePath" }
+$insert = ''
+foreach ($n in $extraNatives) {
+    if ($table.Contains("`"$n`":")) { Fail "$n is already in the default table; drop it from `$extraNatives" }
+    $line = @($full | Where-Object { $_.TrimStart().StartsWith("`"$n`":") })
+    if ($line.Count -ne 1) { Fail "${n}: expected one entry in native_table_full.json, found $($line.Count)" }
+    $insert += $nl + '    ' + $line[0].Trim().TrimEnd(',') + ','
+}
+$table = $table.Insert($at + $marker.Length, $insert)
+$parsed = $table | ConvertFrom-Json
+foreach ($n in $extraNatives) { if (-not $parsed.natives.$n) { Fail "$n missing after the merge" } }
+[IO.File]::WriteAllText($tablePath, $table, (New-Object Text.UTF8Encoding $false))
+Write-Host "Native table: added $($extraNatives -join ', ') from native_table_full.json"
+
 $lic = Join-Path $bundle 'shvi\licenses'
 New-Item -ItemType Directory -Force -Path $lic | Out-Null
 $deps = Join-Path $bdir '_deps'
@@ -103,12 +131,15 @@ foreach ($name in $licenses.Keys) {
 }
 
 $lines = @(
-    'ScriptHook VI, bundled with ViceMP. Built unmodified from:',
+    'ScriptHook VI, bundled with ViceMP. Code built unmodified from:',
     "  $Url",
     "  commit $Pin",
     '  cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DSHVI_BUILD_SCRIPT_RUNTIMES=OFF -DSHVI_BUILD_DOTNET=OFF',
     'by ViceMP scripts\build-scripthook.ps1. ScriptHook VI is GPL-3.0-or-later; its NativeDB',
     "(shvi\natives\$Build.json) is CC BY 4.0: GTA VI NativeDB from ScriptHook VI. Licences in shvi\licenses.",
+    "ViceMP changed one file: shvi\natives\$Build.json is the default table plus the unchanged",
+    "entries for $($extraNatives -join ', ')",
+    "copied from nativedb\db\$Build\native_table_full.json of the same commit.",
     'The native names are strings from the game and belong to their owners.',
     '',
     'SHA-256:'
