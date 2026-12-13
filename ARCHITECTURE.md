@@ -48,7 +48,7 @@ written; **[open]** not decided.
 | `crates/game-api` | `GameApi` trait, capabilities, known builds, game-thread job queue | built |
 | `crates/game-api-mock` | **Test-only** fake game | built |
 | `crates/vodka-adapter` | Detects the Vodka-mapped title image and reads its PE identity | built (Windows) |
-| `crates/scripthook` | Checked binding to the ScriptHook VI plugin ABI (through `tick_register`), tick counter | built; tick counting not yet run in the game |
+| `crates/scripthook` | Checked binding to the ScriptHook VI plugin ABI (through `native_exists`), named natives, tick counter, lock-free sample slot | built; not yet run in the game |
 | `crates/client-core` | Client session state machine driving a `GameApi` | built, tested against the mock only |
 | `apps/server` | Dedicated server binary + sans-IO core | built |
 | `apps/client` | `vicemp.dll` plugin: `DllMain`, `shvi_plugin_load` | built; run under Vodka (COMPATIBILITY.md §5), not yet as a ScriptHook VI plugin |

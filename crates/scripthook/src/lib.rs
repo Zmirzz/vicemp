@@ -5,7 +5,7 @@
 //! `013488cf5df54dd37fa4eea86fb6bb32750ad223` (ABI 1.14, GPL-3.0-or-later). The host hands a
 //! plugin a `const shvi_api*` in `shvi_plugin_load`. The table is append-only: a field never
 //! moves, `size` says which fields exist, and a different `abi_major` is incompatible. ViceMP
-//! declares only the prefix it needs, up to `tick_register` (ABI 1.1), so it also runs on any
+//! declares only the prefix it needs, up to `native_exists` (ABI 1.5), so it also runs on any
 //! newer 1.x host.
 //!
 //! Threading (same header): a tick callback runs on the game's script thread, before the script
@@ -16,8 +16,12 @@
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+pub mod natives;
+pub mod sample;
 pub mod ticks;
 
+pub use natives::{EntityRef, Natives, PLAYER_READ_NATIVES, engine_hash};
+pub use sample::{PlayerReading, PlayerSample, PlayerSlot};
 pub use ticks::{TickCounter, TickReport, TickSnapshot};
 
 /// `SHVI_ABI_MAJOR` this binding speaks.
@@ -36,8 +40,8 @@ pub type ScriptFn = unsafe extern "C" fn(user: *mut c_void);
 pub type KeyboardFn = unsafe extern "C" fn(vk: u32, is_down: c_int, user: *mut c_void);
 pub type TickFn = unsafe extern "C" fn(user: *mut c_void);
 
-/// The first fields of `shvi_api`, in order, through ABI 1.1. Never construct one to hand to a
-/// host; it is only read through a pointer the host gave.
+/// The first fields of `shvi_api`, in order, through ABI 1.5. Never construct one to hand to a
+/// host; it is only read through a pointer the host gave, after its `size` was checked.
 #[repr(C)]
 pub struct ApiPrefix {
     pub size: u32,
@@ -58,11 +62,28 @@ pub struct ApiPrefix {
     pub keyboard_register: Option<unsafe extern "C" fn(f: KeyboardFn, user: *mut c_void) -> c_int>,
     // ABI 1.1
     pub tick_register: Option<unsafe extern "C" fn(module: *mut c_void, f: TickFn, user: *mut c_void) -> c_int>,
+    // ABI 1.2-1.4: declared for their positions only, never called.
+    pub world_get_all: Option<unsafe extern "C" fn()>,
+    pub entity_ptr: Option<unsafe extern "C" fn()>,
+    pub static_ptr: Option<unsafe extern "C" fn()>,
+    pub present_register: Option<unsafe extern "C" fn()>,
+    pub present_unregister: Option<unsafe extern "C" fn()>,
+    // ABI 1.5
+    pub native_exists: Option<unsafe extern "C" fn(hash: u64) -> c_int>,
+}
+
+/// The header every table version starts with.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Header {
+    size: u32,
+    abi_major: u16,
+    abi_minor: u16,
 }
 
 /// The table size a host must report for every field of [`ApiPrefix`] to exist
-/// (`SHVI_API_HAS(api, tick_register)`).
-pub const PREFIX_SIZE: usize = std::mem::offset_of!(ApiPrefix, tick_register) + std::mem::size_of::<usize>();
+/// (`SHVI_API_HAS(api, native_exists)`).
+pub const PREFIX_SIZE: usize = std::mem::offset_of!(ApiPrefix, native_exists) + std::mem::size_of::<usize>();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostError {
@@ -70,7 +91,7 @@ pub enum HostError {
     Null,
     /// The host speaks another ABI major.
     AbiMajor { host: u16 },
-    /// The host is older than ABI 1.1 (no `tick_register`).
+    /// The host is older than ABI 1.5 (no `native_exists`).
     TooOld { size: u32, minor: u16 },
     /// A field the binding needs is null.
     Missing(&'static str),
@@ -82,7 +103,7 @@ impl std::fmt::Display for HostError {
             HostError::Null => write!(f, "ScriptHook VI passed no API table"),
             HostError::AbiMajor { host } => write!(f, "ScriptHook VI ABI {host}.x, ViceMP needs {ABI_MAJOR}.x"),
             HostError::TooOld { size, minor } => {
-                write!(f, "ScriptHook VI ABI 1.{minor} (table {size} bytes) has no tick_register; ViceMP needs 1.1 or newer")
+                write!(f, "ScriptHook VI ABI 1.{minor} (table {size} bytes) is too old; ViceMP needs 1.5 or newer")
             }
             HostError::Missing(name) => write!(f, "ScriptHook VI table has no {name}"),
         }
@@ -122,19 +143,28 @@ impl Host {
     /// # Safety
     /// `api` is null or the pointer the host passed, valid for the rest of the process.
     pub unsafe fn from_raw(api: *const ApiPrefix) -> Result<Host, HostError> {
-        // SAFETY: the caller's contract; the header fields exist in every version.
-        let Some(api) = (unsafe { api.as_ref() }) else { return Err(HostError::Null) };
-        if api.abi_major != ABI_MAJOR {
-            return Err(HostError::AbiMajor { host: api.abi_major });
+        if api.is_null() {
+            return Err(HostError::Null);
         }
-        if (api.size as usize) < PREFIX_SIZE {
-            return Err(HostError::TooOld { size: api.size, minor: api.abi_minor });
+        // SAFETY: the caller's contract; every version starts with the header.
+        let header = unsafe { (api as *const Header).read() };
+        if header.abi_major != ABI_MAJOR {
+            return Err(HostError::AbiMajor { host: header.abi_major });
         }
+        if (header.size as usize) < PREFIX_SIZE {
+            return Err(HostError::TooOld { size: header.size, minor: header.abi_minor });
+        }
+        // SAFETY: the table holds at least the whole prefix (checked above).
+        let api = unsafe { &*api };
         for (name, present) in [
             ("log", api.log.is_some()),
             ("game_build", api.game_build.is_some()),
             ("is_blocked", api.is_blocked.is_some()),
             ("tick_register", api.tick_register.is_some()),
+            ("native_init", api.native_init.is_some()),
+            ("native_push64", api.native_push64.is_some()),
+            ("native_call", api.native_call.is_some()),
+            ("native_exists", api.native_exists.is_some()),
         ] {
             if !present {
                 return Err(HostError::Missing(name));
@@ -142,6 +172,16 @@ impl Host {
         }
         // SAFETY: the table outlives the plugin (the caller's contract).
         Ok(Host { api: unsafe { &*(api as *const ApiPrefix) } })
+    }
+
+    /// Whether the running build's native table binds `name` (any thread).
+    pub fn native_exists(&self, name: &str) -> bool {
+        // SAFETY: checked present; documented as callable from any thread.
+        unsafe { (self.api.native_exists.expect("checked"))(engine_hash(name)) != 0 }
+    }
+
+    pub(crate) fn api(&self) -> &'static ApiPrefix {
+        self.api
     }
 
     pub fn abi(&self) -> (u16, u16) {
@@ -210,7 +250,7 @@ impl Shared {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
     use std::sync::atomic::AtomicU64;
@@ -234,12 +274,21 @@ mod tests {
         SHVI_OK
     }
     unsafe extern "C" fn a_tick(_: *mut c_void) {}
+    unsafe extern "C" fn fake_exists(hash: u64) -> c_int {
+        (hash == engine_hash("PLAYER_PED_ID")) as c_int
+    }
+    unsafe extern "C" fn fake_init(_: u64) {}
+    unsafe extern "C" fn fake_push(_: u64) {}
+    unsafe extern "C" fn fake_call() -> *mut u64 {
+        static mut SLOTS: [u64; 4] = [0; 4];
+        &raw mut SLOTS as *mut u64
+    }
 
-    fn table() -> ApiPrefix {
+    pub(crate) fn table() -> ApiPrefix {
         ApiPrefix {
             size: PREFIX_SIZE as u32,
             abi_major: 1,
-            abi_minor: 1,
+            abi_minor: 5,
             log: Some(fake_log),
             game_name: None,
             game_build: Some(fake_build),
@@ -247,12 +296,18 @@ mod tests {
             script_register: None,
             module_unregister: None,
             script_wait: None,
-            native_init: None,
-            native_push64: None,
-            native_call: None,
             global_ptr: None,
             keyboard_register: None,
             tick_register: Some(fake_tick_register),
+            world_get_all: None,
+            entity_ptr: None,
+            static_ptr: None,
+            present_register: None,
+            present_unregister: None,
+            native_exists: Some(fake_exists),
+            native_init: Some(fake_init),
+            native_push64: Some(fake_push),
+            native_call: Some(fake_call),
         }
     }
 
@@ -267,15 +322,20 @@ mod tests {
         assert_eq!(std::mem::offset_of!(ApiPrefix, game_build), 24);
         assert_eq!(std::mem::offset_of!(ApiPrefix, keyboard_register), 96);
         assert_eq!(std::mem::offset_of!(ApiPrefix, tick_register), 104);
-        assert_eq!(PREFIX_SIZE, 112);
-        assert_eq!(std::mem::size_of::<ApiPrefix>(), 112);
+        // then world_get_all, entity_ptr (1.2), static_ptr (1.3), present_register and
+        // present_unregister (1.4), native_exists (1.5).
+        assert_eq!(std::mem::offset_of!(ApiPrefix, native_exists), 152);
+        assert_eq!(PREFIX_SIZE, 160);
+        assert_eq!(std::mem::size_of::<ApiPrefix>(), 160);
     }
 
     #[test]
-    fn accepts_a_1_1_or_newer_host_and_calls_through() {
+    fn accepts_a_1_5_or_newer_host_and_calls_through() {
         // SAFETY: a leaked table valid for the process.
         let host = unsafe { Host::from_raw(leak(table())) }.unwrap();
-        assert_eq!(host.abi(), (1, 1));
+        assert_eq!(host.abi(), (1, 5));
+        assert!(host.native_exists("player_ped_id"), "names are hashed case-folded");
+        assert!(!host.native_exists("GET_ENTITY_COORDS"));
         assert_eq!(host.game_build(), 0x6AF7_83D4);
         assert!(!host.is_blocked());
         host.log("hello\0world");
@@ -300,9 +360,9 @@ mod tests {
             t.abi_major = 2;
             assert_eq!(Host::from_raw(leak(t)).err(), Some(HostError::AbiMajor { host: 2 }));
             let mut t = table();
-            t.abi_minor = 0;
-            t.size = 104; // a 1.0 table ends before tick_register
-            assert_eq!(Host::from_raw(leak(t)).err(), Some(HostError::TooOld { size: 104, minor: 0 }));
+            t.abi_minor = 4;
+            t.size = 152; // a 1.4 table ends before native_exists
+            assert_eq!(Host::from_raw(leak(t)).err(), Some(HostError::TooOld { size: 152, minor: 4 }));
             let mut t = table();
             t.tick_register = None;
             assert_eq!(Host::from_raw(leak(t)).err(), Some(HostError::Missing("tick_register")));

@@ -7,7 +7,9 @@
 //! for the title image, identifies the game build through `vicemp-vodka-adapter` and logs the
 //! adapter's capabilities. Under ScriptHook VI it also registers a tick callback that **only
 //! counts** ([`vicemp_scripthook::TickCounter`]) and logs the tick rate from its own thread. It
-//! installs **no hooks of its own**, calls **no natives** and writes **no game memory**. Joining a
+//! installs **no hooks of its own** and writes **no game memory**. It calls natives only in the
+//! opt-in experiment `VICEMP_EXPERIMENT=read-player` (`vodka-test.cmd -ReadPlayer`): read-only
+//! `PLAYER_PED_ID`, `GET_ENTITY_COORDS` and `GET_ENTITY_ROTATION`, logged raw. Joining a
 //! server is not started: no game operation is verified yet (COMPATIBILITY.md). Multiplayer also
 //! requires a test data folder ([`save_isolation`]), so testing never touches the player's own
 //! saves.
@@ -22,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use vicemp_game_api::GameApi;
-use vicemp_scripthook::{Shared, TickSnapshot};
+use vicemp_scripthook::{PlayerSlot, Shared, TickSnapshot};
 use vicemp_vodka_adapter::{DetectError, VodkaAdapter};
 
 /// State shared with the ScriptHook VI entry points (`shvi_plugin_load` and the tick).
@@ -34,6 +36,20 @@ pub const SHVI_LOAD_WAIT: Duration = Duration::from_secs(5);
 
 /// How often the tick rate is logged.
 pub const TICK_REPORT_EVERY: Duration = Duration::from_secs(10);
+
+/// The player read experiment: what the tick last read.
+pub static PLAYER: PlayerSlot = PlayerSlot::new();
+
+/// The experiment starts reading only after this many ticks, so the tick itself is seen working
+/// first (a faulting native gets the whole callback dropped by ScriptHook VI's guard).
+pub const READ_PLAYER_AFTER_TICKS: u64 = 600;
+/// Then it reads once every this many ticks.
+pub const READ_PLAYER_EVERY_TICKS: u64 = 30;
+
+/// Whether `VICEMP_EXPERIMENT` (comma-separated) asks for `name`.
+pub fn experiment(value: Option<&str>, name: &str) -> bool {
+    value.is_some_and(|v| v.split(',').any(|e| e.trim().eq_ignore_ascii_case(name)))
+}
 
 /// How long to wait for the title image before giving up.
 pub const IMAGE_WAIT: Duration = Duration::from_secs(600);
@@ -114,7 +130,11 @@ pub fn plugin_main(log: &log::Log) {
         Shared::TICKING => {
             log.line("game-thread tick: ScriptHook VI tick registered (counting only, no game calls)");
             log.line("multiplayer session not started: no game operation is verified yet (see COMPATIBILITY.md)");
-            watch_ticks(log, &SHVI, TICK_REPORT_EVERY, None);
+            let reading = shvi_entry_state::read_player();
+            if let Some(why) = shvi_entry_state::read_player_note() {
+                log.line(why);
+            }
+            watch_ticks(log, &SHVI, TICK_REPORT_EVERY, None, reading.then_some(&PLAYER));
         }
         Shared::REFUSED => log.line("game-thread tick: off (ViceMP refused ScriptHook VI's load call; shvi.log has the reason)"),
         _ => {
@@ -127,7 +147,7 @@ pub fn plugin_main(log: &log::Log) {
 /// Logs when the first tick arrives, then the tick rate every `every`. Runs on the plugin's own
 /// thread, never the game's: the tick only counts. `reports` limits the number of rate lines
 /// (for tests); `None` runs for the life of the process.
-pub fn watch_ticks(log: &log::Log, shared: &Shared, every: Duration, reports: Option<usize>) {
+pub fn watch_ticks(log: &log::Log, shared: &Shared, every: Duration, reports: Option<usize>, player: Option<&PlayerSlot>) {
     let start = Instant::now();
     while shared.ticks.snapshot().count == 0 {
         std::thread::sleep(Duration::from_millis(20));
@@ -146,6 +166,16 @@ pub fn watch_ticks(log: &log::Log, shared: &Shared, every: Duration, reports: Op
         let now = shared.ticks.snapshot();
         let report = now.since(&last, at.elapsed());
         log.line(&format!("ticks: {report} (total {})", now.count));
+        if let Some(slot) = player {
+            let r = slot.read();
+            match r.sample {
+                Some(s) => log.line(&format!(
+                    "player: pos ({:.2}, {:.2}, {:.2}) rotation ({:.2}, {:.2}, {:.2}) raw; reads {}, no player {}",
+                    s.pos[0], s.pos[1], s.pos[2], s.rot[0], s.rot[1], s.rot[2], r.reads, r.misses
+                )),
+                None => log.line(&format!("player: no sample yet; no player {}", r.misses)),
+            }
+        }
         last = now;
         at = Instant::now();
         done += 1;
@@ -187,13 +217,36 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
-        watch_ticks(&log, shared, Duration::from_millis(200), Some(2));
+        watch_ticks(&log, shared, Duration::from_millis(200), Some(2), None);
         ticker.join().unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert!(text.contains("first tick"), "{text}");
         assert!(text.contains("on thread 11"), "{text}");
         assert_eq!(text.matches("ticks: ").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn experiments_are_named_in_a_list() {
+        assert!(!experiment(None, "read-player"));
+        assert!(!experiment(Some(""), "read-player"));
+        assert!(experiment(Some("read-player"), "read-player"));
+        assert!(experiment(Some("x, READ-PLAYER"), "read-player"));
+        assert!(!experiment(Some("read-players"), "read-player"));
+    }
+
+    #[test]
+    fn tick_watch_logs_the_player_sample() {
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+        let slot: &'static PlayerSlot = Box::leak(Box::new(PlayerSlot::new()));
+        shared.ticks.record(5);
+        slot.publish(&vicemp_scripthook::PlayerSample { pos: [1.0, 2.0, 3.0], rot: [0.0, 0.0, 90.0] });
+        let path = std::env::temp_dir().join(format!("vicemp-player-{}.log", std::process::id()));
+        let log = log::Log::open(&path);
+        watch_ticks(&log, shared, Duration::from_millis(10), Some(1), Some(slot));
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(text.contains("player: pos (1.00, 2.00, 3.00) rotation (0.00, 0.00, 90.00) raw; reads 1, no player 0"), "{text}");
     }
 
     #[test]
@@ -209,25 +262,75 @@ mod tests {
     }
 }
 
+/// What the ScriptHook VI load decided about the player read experiment.
+mod shvi_entry_state {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    /// 0 off (not asked), 1 on, 2 asked but a native is missing, 3 asked but the guard latched.
+    pub static READ_PLAYER: AtomicU32 = AtomicU32::new(0);
+    pub fn read_player() -> bool {
+        READ_PLAYER.load(Ordering::Acquire) == 1
+    }
+    pub fn read_player_note() -> Option<&'static str> {
+        match READ_PLAYER.load(Ordering::Acquire) {
+            1 => {
+                Some("experiment read-player: on (PLAYER_PED_ID, GET_ENTITY_COORDS, GET_ENTITY_ROTATION; read only, logged raw)")
+            }
+            2 => Some("experiment read-player: off, a native it needs is not in this build's table (see shvi.log)"),
+            3 => Some("experiment read-player: off, ScriptHook VI's online guard has latched"),
+            _ => None,
+        }
+    }
+}
+
 /// ScriptHook VI entry points (`shvi.h`: `shvi_plugin_load`, a tick callback).
 #[cfg(windows)]
 mod shvi_entry {
-    use super::SHVI;
+    use super::shvi_entry_state::READ_PLAYER;
+    use super::{PLAYER, READ_PLAYER_AFTER_TICKS, READ_PLAYER_EVERY_TICKS, SHVI};
     use std::ffi::{c_int, c_void};
+    use std::sync::OnceLock;
     use std::sync::atomic::Ordering;
     use vicemp_scripthook::{
-        ApiPrefix, Host, SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED, SHVI_OK, Shared, status_text, supported_build,
+        ApiPrefix, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED, SHVI_OK, Shared,
+        status_text, supported_build,
     };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+
+    static HOST: OnceLock<Host> = OnceLock::new();
+
+    /// GTA V's rotation order 2, which ScriptHook VI's trainer uses (`docs/TRAINER.md`).
+    const ROTATION_ORDER: i32 = 2;
 
     /// Any address inside this DLL identifies it to the host (`SHVI_THIS_MODULE`).
     static MODULE_ANCHOR: u8 = 0;
 
-    /// Runs on the game's script thread, once per ScriptHook VI tick. Only atomic counters: no
-    /// allocation, no lock, no I/O, nothing that can panic (rule 9: never block the game thread).
+    /// Runs on the game's script thread, once per ScriptHook VI tick. Atomic counters, and in the
+    /// read-player experiment three read-only natives every 30th tick: no allocation, no lock, no
+    /// I/O (rule 9: never block the game thread).
     unsafe extern "C" fn on_tick(_user: *mut c_void) {
         // SAFETY: no preconditions.
         SHVI.ticks.record(unsafe { GetCurrentThreadId() });
+        if READ_PLAYER.load(Ordering::Relaxed) != 1 {
+            return;
+        }
+        let n = SHVI.ticks.snapshot().count;
+        if n < READ_PLAYER_AFTER_TICKS || n % READ_PLAYER_EVERY_TICKS != 0 {
+            return;
+        }
+        let Some(host) = HOST.get() else { return };
+        if host.is_blocked() {
+            READ_PLAYER.store(3, Ordering::Release);
+            return;
+        }
+        // SAFETY: we are inside the host's tick callback.
+        let natives = unsafe { Natives::in_tick(host) };
+        match natives.player_ped() {
+            Some(me) => PLAYER.publish(&PlayerSample {
+                pos: natives.entity_coords(me, true),
+                rot: natives.entity_rotation(me, ROTATION_ORDER),
+            }),
+            None => PLAYER.miss(),
+        }
     }
 
     /// # Safety
@@ -249,6 +352,16 @@ mod shvi_entry {
             SHVI.state.store(Shared::REFUSED, Ordering::Release);
             return SHVI_E_UNSUPPORTED;
         };
+        if super::experiment(std::env::var("VICEMP_EXPERIMENT").ok().as_deref(), "read-player") {
+            let missing: Vec<&str> = PLAYER_READ_NATIVES.iter().copied().filter(|n| !host.native_exists(n)).collect();
+            if missing.is_empty() {
+                READ_PLAYER.store(1, Ordering::Release);
+            } else {
+                host.log(&format!("ViceMP: read-player off, not bound in this build: {}", missing.join(", ")));
+                READ_PLAYER.store(2, Ordering::Release);
+            }
+        }
+        let _ = HOST.set(host);
         let module = &MODULE_ANCHOR as *const u8 as *mut c_void;
         // SAFETY: `module` is in this DLL; `on_tick` takes no user data.
         match unsafe { host.tick_register(module, on_tick, std::ptr::null_mut()) } {

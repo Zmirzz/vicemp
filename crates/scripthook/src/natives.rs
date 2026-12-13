@@ -1,0 +1,194 @@
+//! Calling game natives through ScriptHook VI, by name.
+//!
+//! Sources, all ScriptHook VI at commit `013488cf5df54dd37fa4eea86fb6bb32750ad223`:
+//! - `sdk/include/shvi/shvi.h` `shvi_engine_hash`: a native's id is
+//!   `SHVI_ENGINE_HASH_TAG | atStringHash(name)`; atStringHash folds ASCII case, hashes `\` as `/`
+//!   and, with a leading `"`, stops at the closing quote.
+//! - `sdk/include/shvi/natives_vi.hpp` (generated for build 1.0.2.1): an entity is a 16-byte
+//!   reference pushed as two cells (`lo`, `hi`); a vector3 comes back as x, y, z (+ padding) in
+//!   two cells; a bool argument is 1 or 0; a signed int is sign-extended.
+//! - `src/core/core_main.cpp` `ApiNativeCall`: outside a tick or script callback the host refuses
+//!   the call and returns zeroed cells, never null.
+//!
+//! Which natives exist and what they mean comes from ScriptHook VI's native table for the build
+//! (`shvi\natives\1794606036.json`, bundled). ViceMP checks each with `native_exists` before use.
+//! ScriptHook VI's `docs/TRAINER.md` records `PLAYER_PED_ID` and `GET_ENTITY_COORDS` as checked in
+//! a running game (2026-11-25, "real position, updated as the game moved the player");
+//! `GET_ENTITY_ROTATION` is in the table but not recorded as checked there.
+
+use crate::Host;
+
+/// `SHVI_ENGINE_HASH_TAG` ("VI").
+pub const ENGINE_HASH_TAG: u64 = 0x5649_0000_0000_0000;
+
+/// The id ScriptHook VI binds native `name` under (`shvi_engine_hash`).
+pub const fn engine_hash(name: &str) -> u64 {
+    let s = name.as_bytes();
+    let mut i = 0;
+    let quoted = !s.is_empty() && s[0] == b'"';
+    if quoted {
+        i = 1;
+    }
+    let mut h: u32 = 0;
+    while i < s.len() && !(quoted && s[i] == b'"') {
+        let mut c = s[i];
+        if c.is_ascii_uppercase() {
+            c += b'a' - b'A';
+        } else if c == b'\\' {
+            c = b'/';
+        }
+        h = h.wrapping_add(c as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+        i += 1;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h = h.wrapping_add(h << 15);
+    ENGINE_HASH_TAG | h as u64
+}
+
+/// A script entity reference (`shvi_entity_ref`). Both words 0 is the null reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EntityRef {
+    pub lo: u64,
+    pub hi: u64,
+}
+
+impl EntityRef {
+    pub fn is_null(&self) -> bool {
+        self.lo == 0 && self.hi == 0
+    }
+}
+
+/// The natives ViceMP's local-player read needs.
+pub const PLAYER_READ_NATIVES: [&str; 3] = ["PLAYER_PED_ID", "GET_ENTITY_COORDS", "GET_ENTITY_ROTATION"];
+
+/// Native calls, valid only inside a tick callback (the host refuses them anywhere else).
+pub struct Natives<'a> {
+    host: &'a Host,
+}
+
+impl<'a> Natives<'a> {
+    /// # Safety
+    /// Only inside a ScriptHook VI tick callback, on the thread it runs on, and only while the
+    /// value lives within that callback.
+    pub unsafe fn in_tick(host: &'a Host) -> Self {
+        Self { host }
+    }
+
+    fn call(&self, name: &str, args: &[u64]) -> [u64; 2] {
+        let api = self.host.api();
+        // SAFETY: every function pointer was checked present by `Host::from_raw`; the caller of
+        // `in_tick` guarantees we are in a tick, where the host allows native calls. The host
+        // returns at least two readable cells (zeroed when it refuses).
+        unsafe {
+            (api.native_init.expect("checked"))(engine_hash(name));
+            for &a in args {
+                (api.native_push64.expect("checked"))(a);
+            }
+            let r = (api.native_call.expect("checked"))();
+            if r.is_null() { [0, 0] } else { [r.read(), r.add(1).read()] }
+        }
+    }
+
+    /// `PLAYER_PED_ID()`: the local player's ped, `None` for the null reference.
+    pub fn player_ped(&self) -> Option<EntityRef> {
+        let [lo, hi] = self.call("PLAYER_PED_ID", &[]);
+        Some(EntityRef { lo, hi }).filter(|r| !r.is_null())
+    }
+
+    /// `GET_ENTITY_COORDS(entity, alive)`: x, y, z in metres.
+    pub fn entity_coords(&self, e: EntityRef, alive: bool) -> [f32; 3] {
+        vector3(self.call("GET_ENTITY_COORDS", &[e.lo, e.hi, alive as u64]))
+    }
+
+    /// `GET_ENTITY_ROTATION(entity, order)`: three Euler angles as the game returns them. Their
+    /// units and axis order on GTA VI are not verified; ViceMP only logs them for now.
+    pub fn entity_rotation(&self, e: EntityRef, order: i32) -> [f32; 3] {
+        vector3(self.call("GET_ENTITY_ROTATION", &[e.lo, e.hi, order as i64 as u64]))
+    }
+}
+
+/// x, y, z from the two cells of a returned vector3.
+pub fn vector3(cells: [u64; 2]) -> [f32; 3] {
+    let lo = cells[0];
+    [f32::from_bits(lo as u32), f32::from_bits((lo >> 32) as u32), f32::from_bits(cells[1] as u32)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ApiPrefix, Host};
+    use std::cell::RefCell;
+    use std::ffi::c_int;
+
+    #[test]
+    fn hash_matches_the_cited_vectors() {
+        // ScriptHook VI tests/trainer_tests.cpp: joaat("adder") == 0xB779A091, "the public GTA V
+        // value"; atStringHash is the same function.
+        assert_eq!(engine_hash("adder"), ENGINE_HASH_TAG | 0xB779_A091);
+        assert_eq!(engine_hash("ADDER"), engine_hash("adder"), "case folds");
+        assert_eq!(engine_hash("\"adder\" ignored"), engine_hash("adder"), "a quoted name stops at the quote");
+        assert_eq!(engine_hash("a\\b"), engine_hash("a/b"));
+        assert_eq!(engine_hash(""), ENGINE_HASH_TAG);
+    }
+
+    #[test]
+    fn vector3_reads_two_cells() {
+        let cells = [(2.5f32.to_bits() as u64) << 32 | 1.0f32.to_bits() as u64, (-3.0f32).to_bits() as u64];
+        assert_eq!(vector3(cells), [1.0, 2.5, -3.0]);
+    }
+
+    thread_local! {
+        static CALLS: RefCell<Vec<(u64, Vec<u64>)>> = const { RefCell::new(Vec::new()) };
+        static REPLY: RefCell<[u64; 4]> = const { RefCell::new([0; 4]) };
+    }
+    unsafe extern "C" fn init(h: u64) {
+        CALLS.with(|c| c.borrow_mut().push((h, Vec::new())));
+    }
+    unsafe extern "C" fn push(v: u64) {
+        CALLS.with(|c| c.borrow_mut().last_mut().unwrap().1.push(v));
+    }
+    unsafe extern "C" fn call() -> *mut u64 {
+        REPLY.with(|r| r.as_ptr() as *mut u64)
+    }
+    unsafe extern "C" fn exists(_: u64) -> c_int {
+        1
+    }
+
+    fn host() -> Host {
+        let mut t = crate::tests::table();
+        t.native_init = Some(init);
+        t.native_push64 = Some(push);
+        t.native_call = Some(call);
+        t.native_exists = Some(exists);
+        let t: &'static ApiPrefix = Box::leak(Box::new(t));
+        // SAFETY: a leaked table.
+        unsafe { Host::from_raw(t) }.unwrap()
+    }
+
+    #[test]
+    fn calls_push_the_documented_cells() {
+        let host = host();
+        // SAFETY: the fake host allows calls anywhere.
+        let n = unsafe { Natives::in_tick(&host) };
+
+        REPLY.with(|r| *r.borrow_mut() = [0, 0, 0, 0]);
+        assert_eq!(n.player_ped(), None, "a null reference is no player");
+        REPLY.with(|r| *r.borrow_mut() = [0x11, 0x22, 0, 0]);
+        let me = n.player_ped().unwrap();
+        assert_eq!(me, EntityRef { lo: 0x11, hi: 0x22 });
+
+        let xy = (20.0f32.to_bits() as u64) << 32 | 10.0f32.to_bits() as u64;
+        REPLY.with(|r| *r.borrow_mut() = [xy, 30.0f32.to_bits() as u64, 0, 0]);
+        assert_eq!(n.entity_coords(me, true), [10.0, 20.0, 30.0]);
+        n.entity_rotation(me, -1);
+
+        let calls = CALLS.with(|c| c.borrow().clone());
+        assert_eq!(calls.len(), 4);
+        assert_eq!(calls[0], (engine_hash("PLAYER_PED_ID"), vec![]));
+        assert_eq!(calls[2], (engine_hash("GET_ENTITY_COORDS"), vec![0x11, 0x22, 1]));
+        assert_eq!(calls[3], (engine_hash("GET_ENTITY_ROTATION"), vec![0x11, 0x22, u64::MAX]), "ints sign-extend");
+    }
+}

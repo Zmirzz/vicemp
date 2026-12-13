@@ -43,7 +43,8 @@ pinned commit, refuses a modified checkout, builds it with Visual Studio 2022/20
 Tools (MSVC, MASM, CMake, Ninja), runs its tests and assembles `target\scripthook-vi\bundle`:
 `ScriptHookVI.dll`, `shvi\shvi_crash.exe`, the NativeDB for build 1794606036, every licence the
 binaries need and `shvi\SOURCE.txt` (commit, hashes). Its sample plugins are left out. The test
-launcher copies the bundle into `portable\mods`; `-NoScriptHook` runs without it. A
+launcher copies the bundle into `portable\mods`; `-NoScriptHook` runs without it. `-ReadPlayer`
+turns on the read-only player read experiment (position and rotation in `vicemp.log`). A
 `ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
 
 **The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play

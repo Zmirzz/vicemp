@@ -39,9 +39,13 @@ multiplayer without an isolated data folder.
    frame and not on the menu. Built: `vicemp.dll` as a ScriptHook VI plugin whose tick only
    counts (`crates/scripthook`); next, run it in the game.
 4. Investigate a native-call host as a Vodka plugin (RESEARCH.md §5). Prefer named, checkable
-   natives over raw addresses.
+   natives over raw addresses. **Chosen**: ScriptHook VI (D10); natives by name, each checked
+   with `native_exists` at load (`crates/scripthook/src/natives.rs`).
 5. Verify, one at a time: read local player position/rotation; create a remote ped; move it;
-   delete it. Each becomes a `Capability` only with a reproducible test.
+   delete it. Each becomes a `Capability` only with a reproducible test. **Built, not run**: the
+   opt-in experiment `vodka-test.cmd -ReadPlayer` reads `PLAYER_PED_ID`, `GET_ENTITY_COORDS` and
+   `GET_ENTITY_ROTATION` every 30th tick (after the first 600) and logs them raw. Rotation units
+   and axis order on GTA VI are unverified, so no quaternion and no `ReadLocalPlayer` yet.
 
 Acceptance: the plugin loads under Vodka; two real clients on two machines see each other;
 position and rotation sync; disconnecting removes the remote player; a client on another

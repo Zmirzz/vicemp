@@ -29,7 +29,8 @@ From **ScriptHook VI** (GPL-3.0-or-later), commit `013488cf5df54dd37fa4eea86fb6b
 
 | ViceMP file | Origin | What changed |
 |-------------|--------|--------------|
-| `crates/scripthook/src/lib.rs` | `sdk/include/shvi/shvi.h` | The `shvi_api` prefix through ABI 1.1 (`tick_register`), status codes and the `SHVI_API_HAS` size rule re-expressed in Rust, with checks before use |
+| `crates/scripthook/src/lib.rs` | `sdk/include/shvi/shvi.h` | The `shvi_api` prefix through ABI 1.5 (`native_exists`), status codes and the `SHVI_API_HAS` size rule re-expressed in Rust, with checks before use |
+| `crates/scripthook/src/natives.rs` | `sdk/include/shvi/shvi.h` `shvi_engine_hash`; `sdk/include/shvi/natives_vi.hpp` | The engine hash, and the cell layout of three natives (`PLAYER_PED_ID`, `GET_ENTITY_COORDS`, `GET_ENTITY_ROTATION`) re-expressed in Rust |
 
 ## Bundled components (built from source, unmodified)
 
