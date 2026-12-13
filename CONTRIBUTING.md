@@ -24,6 +24,7 @@ own saves or Vodka settings:
 ```bat
 cargo build --release -p vicemp-client
 set VODKA_EXE=C:\path\to\vodka.exe
+set LARP_GAME_DIR=C:\path\to\your\game
 scripts\vodka-test.cmd [the arguments you normally give vodka.exe]
 ```
 

@@ -25,6 +25,11 @@ if not exist "%VODKA%" (
   echo vodka.exe not found: %VODKA%
   exit /b 2
 )
+rem vodka.exe needs the game folder; the Vodka launcher normally passes it (its gameDir).
+if not defined LARP_GAME_DIR (
+  echo set LARP_GAME_DIR to your game folder first ^(the Vodka launcher's "gameDir" setting^).
+  exit /b 2
+)
 if "%LOCALAPPDATA%"=="" (
   echo LOCALAPPDATA is not set; refusing to guess a test folder.
   exit /b 2
