@@ -34,8 +34,10 @@ is in Vodka's own `mods\` folder. Before a run it prints `vodka.exe config`, so 
 the data folder is the test one. The plugin itself keeps multiplayer off unless `LARP_DATA_DIR`
 holds the marker file the launcher creates (`apps/client/src/lib.rs`, `save_isolation`).
 
-As an extra safety net before your first test, copy your normal saves folder somewhere safe
-(`vodka.exe config` shows the data folder; saves are in `<data>\<title id>\saves`).
+As an extra safety net before your first test, copy your normal saves folder somewhere safe.
+Saves are in `<data>\<title id>\saves`. If you start Vodka directly, `vodka.exe config` shows
+`<data>`; if you start it through a launcher, the launcher chooses it (the Vodka launcher uses
+`%APPDATA%\app.skuza.vodka\data`), so look there.
 
 Other mods in Vodka's own `mods\` folder still load in test runs; they use the test data folder
 too.
