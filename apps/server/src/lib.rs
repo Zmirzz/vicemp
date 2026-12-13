@@ -1,0 +1,598 @@
+//! The ViceMP dedicated server core. [`Server`] does no I/O and reads no clock: [`Server::handle`]
+//! takes one datagram, [`Server::tick`] runs one server tick, and both return the datagrams to
+//! send. `main.rs` wires it to a UDP socket; tests drive it directly with simulated clients.
+//!
+//! Authority (ARCHITECTURE.md §5): the server owns sessions, player ids, the entity registry,
+//! ownership and interest, the world clock and weather. Clients simulate the entities they own
+//! and send their state; the server accepts state only from an entity's owner, validates every
+//! field, and never simulates physics.
+
+pub mod config;
+
+use std::collections::hash_map::RandomState;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::BuildHasher;
+use std::net::SocketAddr;
+
+use vicemp_entities::{Change, InterestGrid, Registry};
+use vicemp_protocol::{
+    EntityKind, Event, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason,
+    SnapshotEntry, TransformState, WorldId, leave_reason, password_proof, peek_protocol,
+};
+use vicemp_transport::{Connection, TokenBucket};
+
+pub use config::Config;
+
+/// Clients must match the server's major and minor version.
+pub const VERSION: [u16; 3] = [0, 1, 0];
+/// World time is re-sent this often so clocks do not drift.
+pub const WORLD_TIME_EVERY_US: u64 = 30_000_000;
+/// Orphaned entities are offered to nearby players this often.
+pub const MIGRATE_EVERY_US: u64 = 1_000_000;
+/// Most addresses holding a Challenge at once; the oldest is forgotten past this.
+const MAX_PENDING: usize = 256;
+
+pub type Out = Vec<(SocketAddr, Vec<u8>)>;
+
+struct Player {
+    id: PlayerId,
+    name: String,
+    addr: SocketAddr,
+    conn: Connection,
+    last_heard_us: u64,
+    packets: TokenBucket,
+    send_budget: TokenBucket,
+    entity: NetId,
+    world: WorldId,
+    /// Entities this player has been sent an EntitySpawn for (besides its own).
+    visible: BTreeSet<NetId>,
+    /// Dropped at the end of the current call (reliable queue overflow).
+    kick: bool,
+}
+
+struct Pending {
+    salt: [u8; 16],
+    since_us: u64,
+}
+
+/// Counters, logged periodically by `main.rs`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Metrics {
+    pub packets_in: u64,
+    pub packets_out: u64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub malformed: u64,
+    pub rate_limited: u64,
+    pub rejected_updates: u64,
+    pub refused: u64,
+    pub joins: u64,
+    pub leaves: u64,
+}
+
+pub struct Server {
+    cfg: Config,
+    players: BTreeMap<PlayerId, Player>,
+    by_addr: HashMap<SocketAddr, PlayerId>,
+    pending: HashMap<SocketAddr, Pending>,
+    hellos: TokenBucket,
+    registry: Registry,
+    hasher: RandomState,
+    nonce: u64,
+    required_build: Option<[u8; 8]>,
+    /// World clock: minutes since midnight at `clock_base_us`.
+    clock_minutes: u16,
+    clock_base_us: Option<u64>,
+    last_world_time_us: u64,
+    last_migrate_us: u64,
+    pub metrics: Metrics,
+}
+
+impl Server {
+    pub fn new(cfg: Config) -> Result<Self, String> {
+        cfg.validate()?;
+        let hellos = TokenBucket::new(cfg.network.max_hellos_per_second as f64, cfg.network.max_hellos_per_second as f64);
+        Ok(Self {
+            required_build: cfg.required_build(),
+            clock_minutes: cfg.start_minutes()?,
+            registry: Registry::new(cfg.world.max_entities),
+            cfg,
+            players: BTreeMap::new(),
+            by_addr: HashMap::new(),
+            pending: HashMap::new(),
+            hellos,
+            hasher: RandomState::new(),
+            nonce: 0,
+            clock_base_us: None,
+            last_world_time_us: 0,
+            last_migrate_us: 0,
+            metrics: Metrics::default(),
+        })
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    pub fn player_count(&self) -> usize {
+        self.players.len()
+    }
+
+    pub fn players(&self) -> impl Iterator<Item = (PlayerId, &str)> {
+        self.players.values().map(|p| (p.id, p.name.as_str()))
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    fn random_u64(&mut self) -> u64 {
+        self.nonce = self.nonce.wrapping_add(1);
+        self.hasher.hash_one(self.nonce)
+    }
+
+    fn salt(&mut self) -> [u8; 16] {
+        let (a, b) = (self.random_u64(), self.random_u64());
+        let mut s = [0u8; 16];
+        s[..8].copy_from_slice(&a.to_le_bytes());
+        s[8..].copy_from_slice(&b.to_le_bytes());
+        s
+    }
+
+    fn session_id(&mut self) -> u32 {
+        loop {
+            let v = self.random_u64() as u32;
+            if v != 0 {
+                return v;
+            }
+        }
+    }
+
+    /// World clock minutes now.
+    pub fn world_minutes(&self, now_us: u64) -> u16 {
+        let ms = self.cfg.world.ms_per_minute as u64;
+        match (self.clock_base_us, ms) {
+            (Some(base), ms) if ms > 0 => {
+                let passed = now_us.saturating_sub(base) / 1000 / ms;
+                ((self.clock_minutes as u64 + passed) % (24 * 60)) as u16
+            }
+            _ => self.clock_minutes,
+        }
+    }
+
+    /// Creates a server-held entity (the server-side API scripting will build on). It is
+    /// offered to the nearest player within the interest radius, whose game then simulates it.
+    pub fn spawn_entity(
+        &mut self,
+        kind: EntityKind,
+        model: u32,
+        world: WorldId,
+        state: TransformState,
+        now_us: u64,
+    ) -> Option<NetId> {
+        if kind == EntityKind::Player {
+            return None; // characters belong to connections
+        }
+        self.registry.create(kind, model, Owner::Server, world, state, now_us)
+    }
+
+    /// One datagram from `from`.
+    pub fn handle(&mut self, from: SocketAddr, bytes: &[u8], now_us: u64) -> Out {
+        self.clock_base_us.get_or_insert(now_us);
+        self.metrics.packets_in += 1;
+        self.metrics.bytes_in += bytes.len() as u64;
+        let mut out = Out::new();
+        if bytes.len() > MAX_PACKET {
+            self.metrics.malformed += 1;
+            return out;
+        }
+        if let Some(&id) = self.by_addr.get(&from) {
+            let p = self.players.get_mut(&id).expect("indexed");
+            if !p.packets.try_take(now_us, 1.0) {
+                self.metrics.rate_limited += 1;
+                return out;
+            }
+            match Packet::decode(bytes) {
+                Ok(packet) => self.on_player_packet(id, packet, now_us, &mut out),
+                Err(_) => self.metrics.malformed += 1,
+            }
+        } else {
+            if !self.hellos.try_take(now_us, 1.0) {
+                self.metrics.rate_limited += 1;
+                return out;
+            }
+            match peek_protocol(bytes) {
+                None => self.metrics.malformed += 1,
+                Some(v) if v != PROTOCOL_VERSION => {
+                    let text = format!("this server speaks ViceMP protocol {PROTOCOL_VERSION}; you have {v}");
+                    self.refuse(from, RefuseReason::ProtocolMismatch, &text, &mut out);
+                }
+                Some(_) => match Packet::decode(bytes) {
+                    Ok(Packet { msg: hello @ Message::Hello { .. }, .. }) => self.hello(from, hello, now_us, &mut out),
+                    Ok(_) => {} // not joined: only Hello is answered
+                    Err(_) => self.metrics.malformed += 1,
+                },
+            }
+        }
+        self.flush_kicks(now_us, &mut out);
+        self.count_out(&out);
+        out
+    }
+
+    fn count_out(&mut self, out: &Out) {
+        self.metrics.packets_out += out.len() as u64;
+        self.metrics.bytes_out += out.iter().map(|(_, b)| b.len() as u64).sum::<u64>();
+    }
+
+    fn refuse(&mut self, to: SocketAddr, reason: RefuseReason, text: &str, out: &mut Out) {
+        self.metrics.refused += 1;
+        tracing::info!(%to, ?reason, text, "refused");
+        if let Ok(b) = Packet::new(Message::Refuse { reason, text: text.into() }).encode() {
+            out.push((to, b));
+        }
+    }
+
+    fn hello(&mut self, from: SocketAddr, hello: Message, now_us: u64, out: &mut Out) {
+        let Message::Hello { client_version, name, game_build, password_proof: proof } = hello else { return };
+        if client_version[..2] != VERSION[..2] {
+            let text = format!(
+                "server is ViceMP {}.{}; your client is {}.{}",
+                VERSION[0], VERSION[1], client_version[0], client_version[1]
+            );
+            return self.refuse(from, RefuseReason::ClientVersion, &text, out);
+        }
+        if let Some(required) = self.required_build {
+            if game_build != required {
+                let text = format!(
+                    "this server requires game build {}; yours is {}",
+                    vicemp_protocol::format_build_id(&required),
+                    vicemp_protocol::format_build_id(&game_build)
+                );
+                return self.refuse(from, RefuseReason::GameBuildMismatch, &text, out);
+            }
+        }
+        if !self.cfg.server.password.is_empty() {
+            if proof == [0; 32] || !self.pending.contains_key(&from) {
+                let salt = match self.pending.get(&from) {
+                    Some(p) => p.salt,
+                    None => {
+                        if self.pending.len() >= MAX_PENDING {
+                            if let Some(oldest) = self.pending.iter().min_by_key(|(_, p)| p.since_us).map(|(a, _)| *a) {
+                                self.pending.remove(&oldest);
+                            }
+                        }
+                        let salt = self.salt();
+                        self.pending.insert(from, Pending { salt, since_us: now_us });
+                        salt
+                    }
+                };
+                if let Ok(b) = Packet::new(Message::Challenge { salt }).encode() {
+                    out.push((from, b));
+                }
+                return;
+            }
+            let pending = self.pending.remove(&from).expect("checked");
+            if password_proof(&self.cfg.server.password, &pending.salt) != proof {
+                return self.refuse(from, RefuseReason::BadPassword, "wrong password", out);
+            }
+        }
+        let name = name.trim().to_owned();
+        if !valid_name(&name) {
+            return self.refuse(from, RefuseReason::BadName, "names are 1-32 letters, digits, spaces or _-.[]", out);
+        }
+        if self.players.values().any(|p| p.name.eq_ignore_ascii_case(&name)) {
+            return self.refuse(from, RefuseReason::NameTaken, "that name is in use", out);
+        }
+        let Some(id) = (1..=self.cfg.server.max_players).map(PlayerId).find(|id| !self.players.contains_key(id)) else {
+            return self.refuse(from, RefuseReason::ServerFull, "the server is full", out);
+        };
+        let Some(entity) =
+            self.registry.create(EntityKind::Player, 0, Owner::Player(id), WorldId(0), TransformState::default(), now_us)
+        else {
+            return self.refuse(from, RefuseReason::ServerFull, "the server has no room for more entities", out);
+        };
+        self.join(id, name, from, entity, now_us, out);
+    }
+
+    fn join(&mut self, id: PlayerId, name: String, addr: SocketAddr, entity: NetId, now_us: u64, out: &mut Out) {
+        let session = self.session_id();
+        let net = &self.cfg.network;
+        let mut p = Player {
+            id,
+            name: name.clone(),
+            addr,
+            conn: Connection::new(session),
+            last_heard_us: now_us,
+            packets: TokenBucket::new(net.max_packets_per_second as f64, net.max_packets_per_second as f64),
+            send_budget: TokenBucket::new(net.max_send_bytes_per_second as f64, net.max_send_bytes_per_second as f64),
+            entity,
+            world: WorldId(0),
+            visible: BTreeSet::new(),
+            kick: false,
+        };
+        let me = self.registry.get(entity).expect("just created");
+        let mut events = vec![Event::EntitySpawn {
+            id: entity,
+            kind: EntityKind::Player,
+            model: me.model,
+            owner: me.owner,
+            world: me.world,
+            state: me.state,
+        }];
+        events.extend(self.players.values().map(|o| Event::PlayerJoined { id: o.id, name: o.name.clone() }));
+        events.push(Event::PlayerJoined { id, name: name.clone() });
+        events.push(Event::WorldTime { minutes: self.world_minutes(now_us), ms_per_minute: self.cfg.world.ms_per_minute });
+        if self.cfg.world.weather != 0 {
+            events.push(Event::Weather { kind: self.cfg.world.weather });
+        }
+        for ev in events {
+            queue(&mut p, &ev);
+        }
+        let welcome = Message::Welcome {
+            player: id,
+            tick_rate: self.cfg.server.tick_rate,
+            server_time_us: now_us,
+            max_players: self.cfg.server.max_players,
+        };
+        send(&mut p, welcome, out);
+        for other in self.players.values_mut() {
+            queue(other, &Event::PlayerJoined { id, name: name.clone() });
+        }
+        tracing::info!(player = id.0, %addr, name, "joined");
+        self.metrics.joins += 1;
+        self.by_addr.insert(addr, id);
+        self.players.insert(id, p);
+    }
+
+    fn on_player_packet(&mut self, id: PlayerId, packet: Packet, now_us: u64, out: &mut Out) {
+        let p = self.players.get_mut(&id).expect("indexed");
+        if let Message::Hello { .. } = packet.msg {
+            if !p.conn.heard_from_peer() {
+                // Our Welcome was lost: resend it on the same session.
+                let welcome = Message::Welcome {
+                    player: id,
+                    tick_rate: self.cfg.server.tick_rate,
+                    server_time_us: now_us,
+                    max_players: self.cfg.server.max_players,
+                };
+                send(p, welcome, out);
+            } else {
+                // The client restarted: drop the old session, then treat it as a new join.
+                let addr = p.addr;
+                self.leave(id, leave_reason::REPLACED, now_us);
+                self.hello(addr, packet.msg, now_us, out);
+            }
+            return;
+        }
+        if packet.header.session != p.conn.session {
+            return;
+        }
+        p.last_heard_us = now_us;
+        let Some(rx) = p.conn.receive(packet) else { return };
+        // v1 clients send no reliable events; any that arrive are ignored.
+        match rx.msg {
+            Message::Ping { t0 } => send(p, Message::Pong { t0, t1: now_us }, out),
+            Message::StateUpdate { entries, .. } if rx.newest => {
+                for (eid, state) in entries {
+                    if self.registry.apply_update(id, eid, state, now_us).is_err() {
+                        self.metrics.rejected_updates += 1;
+                    }
+                }
+            }
+            Message::Bye { .. } => self.leave(id, leave_reason::QUIT, now_us),
+            _ => {}
+        }
+    }
+
+    /// Removes a player: its character is destroyed, entities it owned become server-held.
+    fn leave(&mut self, id: PlayerId, reason: u8, now_us: u64) {
+        let Some(p) = self.players.remove(&id) else { return };
+        self.by_addr.remove(&p.addr);
+        self.metrics.leaves += 1;
+        tracing::info!(player = id.0, name = p.name, reason, "left");
+        let changes = self.registry.player_left(id);
+        self.apply_changes(&changes);
+        for other in self.players.values_mut() {
+            queue(other, &Event::PlayerLeft { id, reason });
+        }
+        let _ = now_us;
+    }
+
+    /// Tells every player that can see an entity about an ownership change or destruction.
+    fn apply_changes(&mut self, changes: &[Change]) {
+        for ch in changes {
+            for p in self.players.values_mut() {
+                match *ch {
+                    Change::Destroyed(e) => {
+                        if p.visible.remove(&e) {
+                            queue(p, &Event::EntityDespawn { id: e });
+                        }
+                    }
+                    Change::OwnerChanged(e, owner) => {
+                        if p.visible.contains(&e) {
+                            queue(p, &Event::OwnerChanged { id: e, owner });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn flush_kicks(&mut self, now_us: u64, out: &mut Out) {
+        let kicked: Vec<(PlayerId, SocketAddr)> = self.players.values().filter(|p| p.kick).map(|p| (p.id, p.addr)).collect();
+        for (id, addr) in kicked {
+            tracing::warn!(player = id.0, "dropped: not acknowledging reliable events");
+            if let Some(p) = self.players.get(&id) {
+                if let Ok(b) = p.conn.build_detached(Message::Bye { reason: leave_reason::KICKED }, 1).encode() {
+                    out.push((addr, b));
+                }
+            }
+            self.leave(id, leave_reason::KICKED, now_us);
+        }
+    }
+
+    /// Says Bye to everyone and forgets them (server shutdown).
+    pub fn shutdown(&mut self) -> Out {
+        let mut out = Out::new();
+        for p in self.players.values() {
+            if let Ok(b) = p.conn.build_detached(Message::Bye { reason: leave_reason::QUIT }, 1).encode() {
+                out.push((p.addr, b));
+            }
+        }
+        self.players.clear();
+        self.by_addr.clear();
+        out
+    }
+
+    /// One server tick: timeouts, world clock, ownership migration, interest and snapshots.
+    pub fn tick(&mut self, now_us: u64) -> Out {
+        self.clock_base_us.get_or_insert(now_us);
+        let mut out = Out::new();
+        let timeout_us = self.cfg.network.timeout_ms * 1000;
+        let silent: Vec<PlayerId> =
+            self.players.values().filter(|p| now_us.saturating_sub(p.last_heard_us) > timeout_us).map(|p| p.id).collect();
+        for id in silent {
+            self.leave(id, leave_reason::TIMEOUT, now_us);
+        }
+        self.pending.retain(|_, p| now_us.saturating_sub(p.since_us) < timeout_us);
+
+        if now_us.saturating_sub(self.last_world_time_us) >= WORLD_TIME_EVERY_US {
+            self.last_world_time_us = now_us;
+            let ev = Event::WorldTime { minutes: self.world_minutes(now_us), ms_per_minute: self.cfg.world.ms_per_minute };
+            for p in self.players.values_mut() {
+                queue(p, &ev);
+            }
+        }
+
+        if now_us.saturating_sub(self.last_migrate_us) >= MIGRATE_EVERY_US {
+            self.last_migrate_us = now_us;
+            let changes = self.registry.migrate_orphans(self.cfg.network.interest_radius);
+            self.apply_changes(&changes);
+        }
+
+        self.update_interest();
+        self.send_snapshots(now_us, &mut out);
+        for p in self.players.values_mut() {
+            if p.conn.has_pending_events() && !out.iter().any(|(a, _)| *a == p.addr) {
+                send(p, Message::Events, &mut out);
+            }
+        }
+        self.flush_kicks(now_us, &mut out);
+        self.count_out(&out);
+        out
+    }
+
+    /// Spawns entities that came into each player's interest and despawns those that left it.
+    fn update_interest(&mut self) {
+        let radius = self.cfg.network.interest_radius;
+        let grid = InterestGrid::build(&self.registry, radius);
+        let registry = &self.registry;
+        for p in self.players.values_mut() {
+            let Some(me) = registry.get(p.entity) else { continue };
+            p.world = me.world;
+            let want: BTreeSet<NetId> = if me.reported {
+                grid.query(me.world, me.state.pos, radius)
+                    .into_iter()
+                    .filter(|id| *id != p.entity && registry.get(*id).is_some_and(|e| e.reported))
+                    .take(self.cfg.network.max_visible_entities)
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            let gone: Vec<NetId> = p.visible.difference(&want).copied().collect();
+            let new: Vec<NetId> = want.difference(&p.visible).copied().collect();
+            for id in gone {
+                p.visible.remove(&id);
+                queue(p, &Event::EntityDespawn { id });
+            }
+            for id in new {
+                let e = registry.get(id).expect("queried");
+                queue(
+                    p,
+                    &Event::EntitySpawn { id, kind: e.kind, model: e.model, owner: e.owner, world: e.world, state: e.state },
+                );
+                p.visible.insert(id);
+            }
+        }
+    }
+
+    fn send_snapshots(&mut self, now_us: u64, out: &mut Out) {
+        let registry = &self.registry;
+        for p in self.players.values_mut() {
+            let Some(me) = registry.get(p.entity) else { continue };
+            let mut ents: Vec<&vicemp_entities::Entity> = p.visible.iter().filter_map(|id| registry.get(*id)).collect();
+            // Nearest first, so the bandwidth budget favours what the player is close to.
+            ents.sort_by(|a, b| dist2(&a.state.pos, &me.state.pos).total_cmp(&dist2(&b.state.pos, &me.state.pos)));
+            for chunk in ents.chunks(MAX_SNAPSHOT_ENTRIES) {
+                let entries = chunk
+                    .iter()
+                    .map(|e| SnapshotEntry {
+                        id: e.id,
+                        age_ms: (now_us.saturating_sub(e.updated_us) / 1000).min(u16::MAX as u64) as u16,
+                        state: e.state,
+                    })
+                    .collect();
+                let packet = p.conn.build(Message::Snapshot { server_time_us: now_us, entries });
+                let Ok(bytes) = packet.encode() else { continue };
+                if !p.send_budget.try_take(now_us, bytes.len() as f64) {
+                    break;
+                }
+                out.push((p.addr, bytes));
+            }
+        }
+    }
+}
+
+fn dist2(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+fn queue(p: &mut Player, ev: &Event) {
+    match ev.encode() {
+        Ok(bytes) => {
+            if p.conn.send_event(bytes).is_err() {
+                p.kick = true;
+            }
+        }
+        Err(e) => tracing::error!(?ev, %e, "event does not encode"),
+    }
+}
+
+fn send(p: &mut Player, msg: Message, out: &mut Out) {
+    if let Ok(b) = p.conn.build(msg).encode() {
+        out.push((p.addr, b));
+    }
+}
+
+/// 1-32 characters: letters, digits, space and `_-.[]`, no leading or trailing space.
+pub fn valid_name(name: &str) -> bool {
+    let n = name.chars().count();
+    (1..=vicemp_protocol::MAX_NAME).contains(&n)
+        && name.trim() == name
+        && name.chars().all(|c| c.is_alphanumeric() || " _-.[]".contains(c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert!(valid_name("Tommy_V"));
+        assert!(valid_name("[VMP] Lucia"));
+        assert!(!valid_name(""));
+        assert!(!valid_name(" x"));
+        assert!(!valid_name("a<script>"));
+        assert!(!valid_name(&"x".repeat(33)));
+    }
+
+    #[test]
+    fn world_clock_advances_and_wraps() {
+        let cfg = Config::parse("[world]\ntime = \"23:59\"\nms_per_minute = 1000").unwrap();
+        let mut s = Server::new(cfg).unwrap();
+        s.tick(0);
+        assert_eq!(s.world_minutes(0), 23 * 60 + 59);
+        assert_eq!(s.world_minutes(1_000_000), 0);
+        assert_eq!(s.world_minutes(61_000_000), 60);
+    }
+}

@@ -1,0 +1,29 @@
+# ViceMP dedicated server configuration. Every key is optional; these are the defaults.
+# Unknown keys are refused at startup.
+
+[server]
+name = "ViceMP Server"
+bind = "0.0.0.0:7788"
+max_players = 32
+# Empty: anyone may join. Set one to require it (proved with a salted SHA-256, never sent).
+password = ""
+tick_rate = 20
+
+[game]
+# The game build every client must run (first 16 hex digits of the original executable's
+# BLAKE3). b99f876b74d4a77f is Xbox Series 1.0.2.1. Empty accepts any build, including bots.
+required_build = "b99f876b74d4a77f"
+
+[network]
+timeout_ms = 10000
+max_packets_per_second = 120
+max_hellos_per_second = 50
+max_send_bytes_per_second = 65536
+interest_radius = 300.0
+max_visible_entities = 128
+
+[world]
+time = "12:00"
+ms_per_minute = 2000
+weather = 0
+max_entities = 4096

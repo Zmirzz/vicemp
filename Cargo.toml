@@ -8,6 +8,7 @@ members = [
     "crates/game-api-mock",
     "crates/vodka-adapter",
     "crates/client-core",
+    "apps/server",
 ]
 
 [workspace.package]
