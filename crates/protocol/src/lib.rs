@@ -1,4 +1,4 @@
-//! ViceMP wire protocol, version 1. Specification: `docs/protocol/wire-v1.md`.
+//! ViceMP wire protocol, version 2. Specification: `docs/protocol/wire-v2.md`.
 //!
 //! Every function here is pure: encode to bytes, decode from bytes. Decoding treats every byte
 //! as untrusted and returns an [`Error`] for anything malformed, out of range or unknown; it never
@@ -10,7 +10,7 @@ pub mod packet;
 pub mod types;
 
 pub use codec::{Error, Result};
-pub use event::{Event, MAX_EVENT_LEN, leave_reason};
+pub use event::{Event, MAX_EVENT_LEN, MAX_HEALTH, Vitals, leave_reason};
 pub use packet::{
     HEADER_LEN, Header, MAX_RELIABLE_PER_PACKET, MAX_SNAPSHOT_ENTRIES, MAX_STATE_ENTRIES, Message, Packet, RefuseReason,
     SnapshotEntry, decode_refuse_any_version, peek_protocol, reliable_wire_len,
@@ -20,7 +20,7 @@ pub use types::{EntityKind, NetId, Owner, PlayerId, TransformState, WorldId, sta
 /// `'VMP1'` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"VMP1");
 /// Bumped on any change older peers cannot read. Client and server refuse another version.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 /// Largest datagram, bytes. Below common path MTUs once IP/UDP headers are added.
 pub const MAX_PACKET: usize = 1200;
 pub const MAX_NAME: usize = 32;

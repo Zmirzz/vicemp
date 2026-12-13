@@ -2,7 +2,7 @@
 //!
 //! Framing (header with `seq`/`ack`/`ack_bits` and a piggy-backed reliable part) is adapted from
 //! ReVIvedMP `crates/revived-proto/src/packet.rs` (GPL-3.0-or-later), commit
-//! 60ea182faa435df8e221008595c40b3746dcb779, and documented in `docs/protocol/wire-v1.md`.
+//! 60ea182faa435df8e221008595c40b3746dcb779, and documented in `docs/protocol/wire-v2.md`.
 
 use crate::codec::{Error, Reader, Result, Writer};
 use crate::event::{MAX_EVENT_LEN, net_id};
@@ -66,7 +66,7 @@ pub struct SnapshotEntry {
     pub state: TransformState,
 }
 
-/// The body of a packet. Kinds are listed in `docs/protocol/wire-v1.md`.
+/// The body of a packet. Kinds are listed in `docs/protocol/wire-v2.md`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     /// c→s: ask to join.

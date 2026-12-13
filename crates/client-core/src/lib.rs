@@ -13,12 +13,19 @@
 use std::collections::BTreeMap;
 
 use vicemp_game_api::{Capability, EntityKind, GameApi, GameError, GameHandle, RemotePlayerSpec, VehicleSpec};
-use vicemp_protocol::{Event, Message, NetId, Owner, Packet, PlayerId, RefuseReason, TransformState, WorldId, password_proof};
+use vicemp_protocol::{
+    Event, Message, NetId, Owner, Packet, PlayerId, RefuseReason, TransformState, Vitals, WorldId, password_proof,
+};
 use vicemp_transport::{ClockSync, Connection, InterpBuffer, SampleKind};
 
 pub const HELLO_RESEND_US: u64 = 500_000;
 pub const PING_EVERY_US: u64 = 1_000_000;
 pub const SERVER_TIMEOUT_US: u64 = 10_000_000;
+/// The local player's health is reported at most this often (the newest value wins).
+pub const VITALS_EVERY_US: u64 = 100_000;
+/// A remote character dead in this game while its owner says it lives is recreated after this
+/// long. The wait covers a killing blow seen here before the owner's death report arrives.
+pub const DEAD_GRACE_US: u64 = 3_000_000;
 
 #[derive(Clone, Debug)]
 pub struct ClientConfig {
@@ -64,6 +71,28 @@ pub struct RemoteEntity {
     pub unsupported: bool,
     /// The newest state shown (or held, when the game cannot show it).
     pub shown: Option<(TransformState, SampleKind)>,
+    /// Its health as its owner last reported it (player characters).
+    pub vitals: Option<Vitals>,
+    /// `vitals` changed and is not written into the game yet.
+    vitals_dirty: bool,
+    /// The health the game showed for it after our last write or read, in the game's units; a drop
+    /// below this is a hit this game saw.
+    seen_health: Option<u16>,
+    /// Since when the game shows it dead while its owner says it lives.
+    dead_here_since: Option<u64>,
+}
+
+/// Combat counters, for logs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CombatCounts {
+    /// Hits on other players this game saw and reported.
+    pub hits_sent: u32,
+    /// Damage events the server sent and this game applied.
+    pub damage_taken: u32,
+    /// Health reports sent for the local player.
+    pub vitals_sent: u32,
+    /// Remote characters recreated after dying here while alive for their owner.
+    pub recreated: u32,
 }
 
 pub struct ClientSession {
@@ -85,6 +114,11 @@ pub struct ClientSession {
     world_dirty: bool,
     /// Game representations to destroy on the next poll (entities that left).
     pending_destroy: Vec<GameHandle>,
+    /// Damage the server told us to apply to the local player.
+    pending_damage: Vec<(PlayerId, u16)>,
+    reported_vitals: Option<Vitals>,
+    last_vitals_us: Option<u64>,
+    pub combat: CombatCounts,
     reported: Vec<Capability>,
     log: Vec<String>,
 }
@@ -109,6 +143,10 @@ impl ClientSession {
             weather: None,
             world_dirty: false,
             pending_destroy: Vec::new(),
+            pending_damage: Vec::new(),
+            reported_vitals: None,
+            last_vitals_us: None,
+            combat: CombatCounts::default(),
             reported: Vec::new(),
             log: Vec::new(),
         }
@@ -266,6 +304,10 @@ impl ClientSession {
                         handle: None,
                         unsupported: false,
                         shown: Some((state, SampleKind::Oldest)),
+                        vitals: None,
+                        vitals_dirty: false,
+                        seen_health: None,
+                        dead_here_since: None,
                     },
                 );
             }
@@ -291,6 +333,15 @@ impl ClientSession {
                 self.weather = Some(kind);
                 self.world_dirty = true;
             }
+            Event::Vitals { id, vitals } => {
+                if let Some(e) = self.entities.get_mut(&id) {
+                    e.vitals = Some(vitals);
+                    e.vitals_dirty = true;
+                }
+            }
+            Event::Damage { by, amount } => self.pending_damage.push((by, amount)),
+            // Client-to-server events: never from the server.
+            Event::ReportVitals { .. } | Event::Hit { .. } => {}
         }
     }
 }
@@ -350,11 +401,17 @@ impl ClientSession {
                 sent_something = true;
             }
         }
+        let hits = self.mirror_entities(now_us, game);
+        for (target, amount) in hits {
+            self.combat.hits_sent += 1;
+            self.send_event(&Event::Hit { target, amount });
+        }
+        self.apply_damage(game);
+        self.report_vitals(now_us, game);
         if !sent_something && self.conn.has_pending_events() {
             self.push(&mut out, Message::Events);
         }
 
-        self.mirror_entities(now_us, game);
         if std::mem::take(&mut self.world_dirty) {
             if let Some((minutes, _)) = self.world_time {
                 if let Err(GameError::Unsupported(c)) = game.set_world_time(minutes) {
@@ -374,6 +431,50 @@ impl ClientSession {
     pub fn bye(&self) -> Option<Vec<u8>> {
         self.joined()?;
         self.conn.build_detached(Message::Bye { reason: 1 }, 1).encode().ok()
+    }
+
+    fn send_event(&mut self, ev: &Event) {
+        match ev.encode() {
+            Ok(b) => {
+                if self.conn.send_event(b).is_err() {
+                    self.log.push("the reliable queue to the server is full; an event was dropped".into());
+                }
+            }
+            Err(e) => self.log.push(format!("an event did not encode: {e}")),
+        }
+    }
+
+    /// Applies the damage the server forwarded to the local player.
+    fn apply_damage<G: GameApi>(&mut self, game: &mut G) {
+        for (by, amount) in std::mem::take(&mut self.pending_damage) {
+            match game.damage_local_player(amount) {
+                Ok(()) => {
+                    self.combat.damage_taken += 1;
+                    let who = self.players.get(&by).cloned().unwrap_or_else(|| format!("player {}", by.0));
+                    self.log.push(format!("hit by {who} for {amount}"));
+                }
+                Err(GameError::Unsupported(c)) => self.report_once(c, "damage from other players is not applied"),
+                Err(e) => self.log.push(format!("damage from player {} not applied: {e}", by.0)),
+            }
+        }
+    }
+
+    /// Sends the local player's health when it changed, at most every [`VITALS_EVERY_US`].
+    fn report_vitals<G: GameApi>(&mut self, now_us: u64, game: &mut G) {
+        if self.my_entity.is_none() || self.last_vitals_us.is_some_and(|t| now_us.saturating_sub(t) < VITALS_EVERY_US) {
+            return;
+        }
+        let Ok(Some(v)) = game.local_player().map(|p| p.vitals) else { return };
+        if v.max == 0 || v.health > v.max || v.max > vicemp_protocol::MAX_HEALTH || self.reported_vitals == Some(v) {
+            return;
+        }
+        if v.dead() && self.reported_vitals.is_some_and(|r| !r.dead()) {
+            self.log.push("the local player died".into());
+        }
+        self.reported_vitals = Some(v);
+        self.last_vitals_us = Some(now_us);
+        self.combat.vitals_sent += 1;
+        self.send_event(&Event::ReportVitals { vitals: v });
     }
 
     fn push(&mut self, out: &mut Vec<Vec<u8>>, msg: Message) {
@@ -405,11 +506,14 @@ impl ClientSession {
         entries
     }
 
-    fn mirror_entities<G: GameApi>(&mut self, now_us: u64, game: &mut G) {
+    /// Creates, moves and heals or hurts the game's representations; returns the hits this game
+    /// saw on other players' characters.
+    fn mirror_entities<G: GameApi>(&mut self, now_us: u64, game: &mut G) -> Vec<(NetId, u16)> {
         let me = self.joined();
+        let mut hits = Vec::new();
         let server_now = self.clock.server_time(now_us);
         let mut missing: Vec<(Capability, &'static str)> = Vec::new();
-        for e in self.entities.values_mut() {
+        for (id, e) in self.entities.iter_mut() {
             if let Some(t) = server_now {
                 if let Some(s) = e.interp.sample(t) {
                     e.shown = Some(s);
@@ -427,7 +531,12 @@ impl ClientSession {
                     EntityKind::Object => game.create_object(e.model, &state),
                 };
                 match made {
-                    Ok(h) => e.handle = Some(h),
+                    Ok(h) => {
+                        e.handle = Some(h);
+                        e.seen_health = None;
+                        e.dead_here_since = None;
+                        e.vitals_dirty = e.vitals.is_some();
+                    }
                     Err(GameError::Unsupported(c)) => {
                         e.unsupported = true;
                         missing.push((c, "remote entities are tracked but not shown in the game"));
@@ -435,14 +544,35 @@ impl ClientSession {
                     Err(_) => {} // not ready: retried on a later poll
                 }
             } else if let (Some(h), false) = (e.handle, owned) {
-                if let Err(GameError::Unsupported(c)) = game.write_transform(h, &state) {
-                    missing.push((c, "remote entities do not move in the game"));
+                match game.write_transform(h, &state) {
+                    Err(GameError::Unsupported(c)) => missing.push((c, "remote entities do not move in the game")),
+                    // The game lost it (cleaned up, deleted by something else): make it again.
+                    Err(GameError::InvalidHandle) => {
+                        e.handle = None;
+                        continue;
+                    }
+                    _ => {}
+                }
+                if e.kind == EntityKind::Player {
+                    match sync_health(*id, e, h, now_us, game) {
+                        Ok(Some(hit)) => hits.push(hit),
+                        Ok(None) => {}
+                        Err(GameError::Unsupported(c)) => missing.push((c, "player health is not shown or hits not seen")),
+                        Err(_) => {}
+                    }
+                    if e.dead_here_since.is_some_and(|t| now_us.saturating_sub(t) >= DEAD_GRACE_US) {
+                        self.pending_destroy.push(h);
+                        e.handle = None;
+                        e.dead_here_since = None;
+                        self.combat.recreated += 1;
+                    }
                 }
             }
         }
         for (c, what) in missing {
             self.report_once(c, what);
         }
+        hits
     }
 
     fn drop_all<G: GameApi>(&mut self, game: &mut G) {
@@ -452,5 +582,68 @@ impl ClientSession {
             }
         }
         self.my_entity = None;
+    }
+}
+
+/// Brings a remote player character's health in this game in line with its owner's report, and
+/// returns a hit when the game shows it lower than we left it.
+///
+/// The game's health scale for the character may differ from the owner's (a ped's maximum is not
+/// a player's), so values are scaled between the two maxima both ways.
+fn sync_health<G: GameApi>(
+    id: NetId,
+    e: &mut RemoteEntity,
+    h: GameHandle,
+    now_us: u64,
+    game: &mut G,
+) -> vicemp_game_api::GameResult<Option<(NetId, u16)>> {
+    let Some(owner) = e.vitals else { return Ok(None) };
+    let here = game.entity_vitals(h)?;
+    if e.vitals_dirty {
+        let want = scale(owner.health, owner.max, here.max);
+        let after = if want != here.health { game.set_entity_health(h, want)? } else { here };
+        e.vitals_dirty = false;
+        e.seen_health = Some(after.health);
+        // Dead here, alive for its owner (respawned, or survived a blow that killed it here): a
+        // dead ped is not brought back by health, so it is made again at once.
+        e.dead_here_since = (after.health == 0 && !owner.dead()).then_some(now_us.saturating_sub(DEAD_GRACE_US));
+        return Ok(None);
+    }
+    let mut hit = None;
+    if let Some(seen) = e.seen_health {
+        if here.health < seen && !owner.dead() {
+            let amount = scale(seen - here.health, here.max, owner.max).max(1);
+            hit = Some((id, amount));
+        }
+    }
+    e.seen_health = Some(here.health);
+    if here.health == 0 && !owner.dead() {
+        e.dead_here_since.get_or_insert(now_us);
+    } else {
+        e.dead_here_since = None;
+    }
+    Ok(hit)
+}
+
+/// `v` of `from_max` on a scale of `to_max`, rounded.
+fn scale(v: u16, from_max: u16, to_max: u16) -> u16 {
+    if from_max == 0 || from_max == to_max {
+        return v.min(to_max);
+    }
+    ((v as u32 * to_max as u32 + from_max as u32 / 2) / from_max as u32).min(to_max as u32) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale;
+
+    #[test]
+    fn scales_between_maxima() {
+        assert_eq!(scale(150, 200, 200), 150);
+        assert_eq!(scale(100, 200, 150), 75);
+        assert_eq!(scale(75, 150, 200), 100);
+        assert_eq!(scale(1, 200, 100), 1, "rounds half up");
+        assert_eq!(scale(0, 200, 150), 0);
+        assert_eq!(scale(300, 200, 200), 200, "never above the maximum");
     }
 }

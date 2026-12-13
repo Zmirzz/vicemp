@@ -128,6 +128,9 @@ fn run() -> Result<(), String> {
                 malformed = m.malformed,
                 rate_limited = m.rate_limited,
                 rejected_updates = m.rejected_updates,
+                hits = m.hits_forwarded,
+                hits_rejected = m.hits_rejected,
+                deaths = m.deaths,
                 "metrics"
             );
         }

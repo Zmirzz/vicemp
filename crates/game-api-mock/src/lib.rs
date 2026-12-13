@@ -9,8 +9,11 @@ use std::collections::BTreeMap;
 
 use vicemp_game_api::{
     Capability, CapabilitySet, GameApi, GameBuild, GameError, GameHandle, GameResult, KNOWN_BUILDS, LocalPlayer, Readiness,
-    RemotePlayerSpec, TransformState, VehicleSpec,
+    RemotePlayerSpec, TransformState, VehicleSpec, Vitals,
 };
+
+/// Health every simulated character starts with.
+pub const MOCK_VITALS: Vitals = Vitals { health: 200, max: 200 };
 
 /// How the simulated local player moves.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +51,7 @@ pub struct MockEntity {
     pub model: u32,
     pub transform: TransformState,
     pub writes: u64,
+    pub vitals: Vitals,
 }
 
 pub struct MockGame {
@@ -57,6 +61,8 @@ pub struct MockGame {
     pub entities: BTreeMap<GameHandle, MockEntity>,
     pub world_time: Option<u16>,
     pub weather: Option<u32>,
+    /// The local player's health.
+    pub vitals: Vitals,
     next_handle: u64,
     caps: CapabilitySet,
 }
@@ -70,6 +76,7 @@ impl MockGame {
             entities: BTreeMap::new(),
             world_time: None,
             weather: None,
+            vitals: MOCK_VITALS,
             next_handle: 1,
             caps: CapabilitySet::of(&Capability::ALL),
         }
@@ -92,8 +99,15 @@ impl MockGame {
     fn spawn(&mut self, name: String, model: u32, transform: TransformState) -> GameHandle {
         let h = GameHandle(self.next_handle);
         self.next_handle += 1;
-        self.entities.insert(h, MockEntity { name, model, transform, writes: 0 });
+        self.entities.insert(h, MockEntity { name, model, transform, writes: 0, vitals: MOCK_VITALS });
         h
+    }
+
+    /// What the local player's attack does in a game: the entity loses `amount` health.
+    pub fn hurt(&mut self, handle: GameHandle, amount: u16) {
+        if let Some(e) = self.entities.get_mut(&handle) {
+            e.vitals.health = e.vitals.health.saturating_sub(amount);
+        }
     }
 }
 
@@ -116,7 +130,8 @@ impl GameApi for MockGame {
         if self.readiness != Readiness::InWorld {
             return Err(GameError::NotReady);
         }
-        Ok(LocalPlayer { transform: self.path.at(self.time_s), model: 0x1234 })
+        let vitals = self.caps.has(Capability::ReadHealth).then_some(self.vitals);
+        Ok(LocalPlayer { transform: self.path.at(self.time_s), model: 0x1234, vitals })
     }
 
     fn create_remote_player(&mut self, spec: &RemotePlayerSpec) -> GameResult<GameHandle> {
@@ -144,6 +159,28 @@ impl GameApi for MockGame {
         let e = self.entities.get_mut(&handle).ok_or(GameError::InvalidHandle)?;
         e.transform = *transform;
         e.writes += 1;
+        Ok(())
+    }
+
+    fn entity_vitals(&mut self, handle: GameHandle) -> GameResult<Vitals> {
+        self.check(Capability::ReadHealth)?;
+        self.entities.get(&handle).map(|e| e.vitals).ok_or(GameError::InvalidHandle)
+    }
+
+    fn set_entity_health(&mut self, handle: GameHandle, health: u16) -> GameResult<Vitals> {
+        self.check(Capability::WriteHealth)?;
+        let e = self.entities.get_mut(&handle).ok_or(GameError::InvalidHandle)?;
+        // A dead character stays dead: the harder case for the client (it must make a new one).
+        // Whether the real game revives one this way is not known.
+        if e.vitals.health > 0 {
+            e.vitals.health = health.min(e.vitals.max);
+        }
+        Ok(e.vitals)
+    }
+
+    fn damage_local_player(&mut self, amount: u16) -> GameResult<()> {
+        self.check(Capability::DamageLocalPlayer)?;
+        self.vitals.health = self.vitals.health.saturating_sub(amount);
         Ok(())
     }
 

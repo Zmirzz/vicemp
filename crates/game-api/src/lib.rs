@@ -19,7 +19,7 @@ pub mod scheduler;
 use std::fmt;
 
 pub use builds::{GameBuild, KNOWN_BUILDS, find_build};
-pub use vicemp_protocol::{EntityKind, TransformState};
+pub use vicemp_protocol::{EntityKind, TransformState, Vitals};
 
 /// Version of this trait. Major bumps break adapters; minor bumps add defaulted methods.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,7 +28,7 @@ pub struct ApiVersion {
     pub minor: u16,
 }
 
-pub const GAME_API_VERSION: ApiVersion = ApiVersion { major: 0, minor: 1 };
+pub const GAME_API_VERSION: ApiVersion = ApiVersion { major: 0, minor: 2 };
 
 /// One thing a game adapter can do. Adapters report the set they support; the platform asks
 /// before relying on one and degrades (or refuses to join) when one is missing.
@@ -48,10 +48,16 @@ pub enum Capability {
     SetWorldTime,
     SetWeather,
     GameThreadTick,
+    /// Read an entity's health (the local player's comes with [`LocalPlayer`]).
+    ReadHealth,
+    /// Set a created entity's health (0 kills it).
+    WriteHealth,
+    /// Apply damage to the local player.
+    DamageLocalPlayer,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 14] = [
+    pub const ALL: [Capability; 17] = [
         Capability::DetectBuild,
         Capability::DetectReadiness,
         Capability::ReadLocalPlayer,
@@ -66,6 +72,9 @@ impl Capability {
         Capability::SetWorldTime,
         Capability::SetWeather,
         Capability::GameThreadTick,
+        Capability::ReadHealth,
+        Capability::WriteHealth,
+        Capability::DamageLocalPlayer,
     ];
 }
 
@@ -142,6 +151,8 @@ pub struct LocalPlayer {
     pub transform: TransformState,
     /// Model hash of the local character (0 = unknown).
     pub model: u32,
+    /// Its health, when the adapter can read it.
+    pub vitals: Option<Vitals>,
 }
 
 /// What to create for a remote player.
@@ -207,6 +218,22 @@ pub trait GameApi {
 
     fn play_animation(&mut self, _handle: GameHandle, _dictionary: &str, _name: &str) -> GameResult<()> {
         Err(GameError::Unsupported(Capability::PlayAnimation))
+    }
+
+    /// Health of an entity this adapter created.
+    fn entity_vitals(&mut self, _handle: GameHandle) -> GameResult<Vitals> {
+        Err(GameError::Unsupported(Capability::ReadHealth))
+    }
+
+    /// Sets the health of an entity this adapter created; 0 kills it. Returns the health the game
+    /// then reports (it may clamp).
+    fn set_entity_health(&mut self, _handle: GameHandle, _health: u16) -> GameResult<Vitals> {
+        Err(GameError::Unsupported(Capability::WriteHealth))
+    }
+
+    /// Takes `amount` health from the local player (not below 0).
+    fn damage_local_player(&mut self, _amount: u16) -> GameResult<()> {
+        Err(GameError::Unsupported(Capability::DamageLocalPlayer))
     }
 
     /// Sets the time of day, minutes since midnight.

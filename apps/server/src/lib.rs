@@ -17,14 +17,14 @@ use std::net::SocketAddr;
 use vicemp_entities::{Change, InterestGrid, Registry};
 use vicemp_protocol::{
     EntityKind, Event, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason,
-    SnapshotEntry, TransformState, WorldId, leave_reason, password_proof, peek_protocol,
+    SnapshotEntry, TransformState, Vitals, WorldId, leave_reason, password_proof, peek_protocol,
 };
 use vicemp_transport::{Connection, TokenBucket};
 
 pub use config::Config;
 
 /// Clients must match the server's major and minor version.
-pub const VERSION: [u16; 3] = [0, 1, 0];
+pub const VERSION: [u16; 3] = [0, 2, 0];
 /// World time is re-sent this often so clocks do not drift.
 pub const WORLD_TIME_EVERY_US: u64 = 30_000_000;
 /// Orphaned entities are offered to nearby players this often.
@@ -48,6 +48,12 @@ struct Player {
     visible: BTreeSet<NetId>,
     /// Dropped at the end of the current call (reliable queue overflow).
     kick: bool,
+    /// Its character's health as it last reported it.
+    vitals: Option<Vitals>,
+    /// Hits it may still claim (`combat.max_hits_per_second`).
+    hits: TokenBucket,
+    /// Who last dealt it accepted damage, for the death log.
+    last_hit_by: Option<PlayerId>,
 }
 
 struct Pending {
@@ -68,6 +74,24 @@ pub struct Metrics {
     pub refused: u64,
     pub joins: u64,
     pub leaves: u64,
+    pub hits_forwarded: u64,
+    pub hits_rejected: u64,
+    pub deaths: u64,
+}
+
+/// Why the server turned down a reported hit (logged at debug level, counted in metrics).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitRefused {
+    PvpOff,
+    NotAPlayer,
+    OwnCharacter,
+    NotInView,
+    OtherWorld,
+    OutOfRange,
+    TargetDead,
+    AttackerDead,
+    TooMuchDamage,
+    RateLimited,
 }
 
 pub struct Server {
@@ -309,6 +333,9 @@ impl Server {
             world: WorldId(0),
             visible: BTreeSet::new(),
             kick: false,
+            vitals: None,
+            hits: TokenBucket::new(self.cfg.combat.max_hits_per_second as f64, self.cfg.combat.max_hits_per_second as f64),
+            last_hit_by: None,
         };
         let me = self.registry.get(entity).expect("just created");
         let mut events = vec![Event::EntitySpawn {
@@ -322,8 +349,9 @@ impl Server {
         events.extend(self.players.values().map(|o| Event::PlayerJoined { id: o.id, name: o.name.clone() }));
         events.push(Event::PlayerJoined { id, name: name.clone() });
         events.push(Event::WorldTime { minutes: self.world_minutes(now_us), ms_per_minute: self.cfg.world.ms_per_minute });
-        if self.cfg.world.weather != 0 {
-            events.push(Event::Weather { kind: self.cfg.world.weather });
+        let weather = self.cfg.weather().unwrap_or(0);
+        if weather != 0 {
+            events.push(Event::Weather { kind: weather });
         }
         for ev in events {
             queue(&mut p, &ev);
@@ -369,7 +397,13 @@ impl Server {
         }
         p.last_heard_us = now_us;
         let Some(rx) = p.conn.receive(packet) else { return };
-        // v1 clients send no reliable events; any that arrive are ignored.
+        for bytes in &rx.events {
+            match Event::decode(bytes) {
+                Ok(ev) => self.on_client_event(id, ev, now_us),
+                Err(_) => self.metrics.malformed += 1,
+            }
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         match rx.msg {
             Message::Ping { t0 } => send(p, Message::Pong { t0, t1: now_us }, out),
             Message::StateUpdate { entries, .. } if rx.newest => {
@@ -382,6 +416,93 @@ impl Server {
             Message::Bye { .. } => self.leave(id, leave_reason::QUIT, now_us),
             _ => {}
         }
+    }
+
+    /// A reliable event from a joined client. Events meant for the other direction are dropped.
+    fn on_client_event(&mut self, from: PlayerId, ev: Event, now_us: u64) {
+        match ev {
+            Event::ReportVitals { vitals } => self.report_vitals(from, vitals),
+            Event::Hit { target, amount } => match self.check_hit(from, target, amount, now_us) {
+                Ok(victim) => {
+                    self.metrics.hits_forwarded += 1;
+                    let v = self.players.get_mut(&victim).expect("checked");
+                    v.last_hit_by = Some(from);
+                    queue(v, &Event::Damage { by: from, amount });
+                }
+                Err(why) => {
+                    self.metrics.hits_rejected += 1;
+                    tracing::debug!(player = from.0, target = target.0, amount, ?why, "hit refused");
+                }
+            },
+            _ => {}
+        }
+    }
+
+    fn report_vitals(&mut self, from: PlayerId, vitals: Vitals) {
+        let Some(p) = self.players.get_mut(&from) else { return };
+        let was_alive = p.vitals.is_none_or(|v| !v.dead());
+        p.vitals = Some(vitals);
+        let entity = p.entity;
+        if vitals.dead() && was_alive {
+            self.metrics.deaths += 1;
+            let killer = p.last_hit_by.take().and_then(|k| self.players.get(&k)).map(|k| k.name.clone());
+            let name = self.players[&from].name.clone();
+            match killer {
+                Some(k) => tracing::info!(player = from.0, "{name} was killed by {k}"),
+                None => tracing::info!(player = from.0, "{name} died"),
+            }
+        }
+        for o in self.players.values_mut() {
+            if o.visible.contains(&entity) {
+                queue(o, &Event::Vitals { id: entity, vitals });
+            }
+        }
+    }
+
+    /// Checks a hit `from` reports on `target`; the victim's id when it stands.
+    pub fn check_hit(&mut self, from: PlayerId, target: NetId, amount: u16, now_us: u64) -> Result<PlayerId, HitRefused> {
+        let c = &self.cfg.combat;
+        if !c.pvp {
+            return Err(HitRefused::PvpOff);
+        }
+        let a = &self.players[&from];
+        let t = self.registry.get(target).ok_or(HitRefused::NotInView)?;
+        let Owner::Player(victim) = t.owner else { return Err(HitRefused::NotAPlayer) };
+        if t.kind != EntityKind::Player {
+            return Err(HitRefused::NotAPlayer);
+        }
+        if target == a.entity || victim == from {
+            return Err(HitRefused::OwnCharacter);
+        }
+        if !a.visible.contains(&target) {
+            return Err(HitRefused::NotInView);
+        }
+        let me = self.registry.get(a.entity).ok_or(HitRefused::NotInView)?;
+        if me.world != t.world {
+            return Err(HitRefused::OtherWorld);
+        }
+        if dist2(&me.state.pos, &t.state.pos) > c.max_range * c.max_range {
+            return Err(HitRefused::OutOfRange);
+        }
+        if a.vitals.is_some_and(|v| v.dead()) {
+            return Err(HitRefused::AttackerDead);
+        }
+        let v = self.players.get(&victim).ok_or(HitRefused::NotAPlayer)?;
+        if v.vitals.is_none_or(|v| v.dead()) {
+            return Err(HitRefused::TargetDead);
+        }
+        if amount > c.max_damage_per_hit {
+            return Err(HitRefused::TooMuchDamage);
+        }
+        if !self.players.get_mut(&from).expect("joined").hits.try_take(now_us, 1.0) {
+            return Err(HitRefused::RateLimited);
+        }
+        Ok(victim)
+    }
+
+    /// A player's character's health as last reported.
+    pub fn vitals(&self, id: PlayerId) -> Option<Vitals> {
+        self.players.get(&id)?.vitals
     }
 
     /// Removes a player: its character is destroyed, entities it owned become server-held.
@@ -487,6 +608,7 @@ impl Server {
         let radius = self.cfg.network.interest_radius;
         let grid = InterestGrid::build(&self.registry, radius);
         let registry = &self.registry;
+        let vitals: HashMap<NetId, Vitals> = self.players.values().filter_map(|p| p.vitals.map(|v| (p.entity, v))).collect();
         for p in self.players.values_mut() {
             let Some(me) = registry.get(p.entity) else { continue };
             p.world = me.world;
@@ -511,6 +633,9 @@ impl Server {
                     p,
                     &Event::EntitySpawn { id, kind: e.kind, model: e.model, owner: e.owner, world: e.world, state: e.state },
                 );
+                if let Some(v) = vitals.get(&id) {
+                    queue(p, &Event::Vitals { id, vitals: *v });
+                }
                 p.visible.insert(id);
             }
         }

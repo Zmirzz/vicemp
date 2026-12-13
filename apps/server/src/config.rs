@@ -10,6 +10,7 @@ pub struct Config {
     pub game: GameSection,
     pub network: NetworkSection,
     pub world: WorldSection,
+    pub combat: CombatSection,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -52,9 +53,32 @@ pub struct WorldSection {
     pub time: String,
     /// Real milliseconds per game minute; 0 freezes the clock.
     pub ms_per_minute: u32,
-    /// Game weather type hash; 0 leaves each client's own weather.
-    pub weather: u32,
+    /// A game weather type name (`SUNNY`, `THUNDERSTORM`, ...) or its hash as `0x...`; empty
+    /// leaves each client's own weather. See [`weather_hash`].
+    pub weather: String,
     pub max_entities: usize,
+}
+
+/// Player-versus-player damage rules. The server never applies damage itself: it checks each hit
+/// a client reports and forwards the accepted ones to the victim's client (wire spec, events 10
+/// and 11).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CombatSection {
+    /// Players can hurt each other.
+    pub pvp: bool,
+    /// Farthest a hit is accepted from, metres between the two characters.
+    pub max_range: f64,
+    /// Most damage one hit may claim.
+    pub max_damage_per_hit: u16,
+    /// Hits accepted per second from one player (a burst of this many is allowed).
+    pub max_hits_per_second: u32,
+}
+
+impl Default for CombatSection {
+    fn default() -> Self {
+        Self { pvp: true, max_range: 300.0, max_damage_per_hit: 200, max_hits_per_second: 20 }
+    }
 }
 
 impl Default for ServerSection {
@@ -90,7 +114,7 @@ impl Default for NetworkSection {
 
 impl Default for WorldSection {
     fn default() -> Self {
-        Self { time: "12:00".into(), ms_per_minute: 2000, weather: 0, max_entities: 4096 }
+        Self { time: "12:00".into(), ms_per_minute: 2000, weather: String::new(), max_entities: 4096 }
     }
 }
 
@@ -123,8 +147,20 @@ impl Config {
         if self.network.max_send_bytes_per_second < vicemp_protocol::MAX_PACKET as u32 {
             return Err("network.max_send_bytes_per_second must allow at least one packet".into());
         }
+        if !(self.combat.max_range.is_finite() && self.combat.max_range > 0.0) {
+            return Err("combat.max_range must be positive".into());
+        }
+        if self.combat.max_damage_per_hit == 0 || self.combat.max_hits_per_second == 0 {
+            return Err("combat.max_damage_per_hit and combat.max_hits_per_second must be positive".into());
+        }
         self.start_minutes()?;
+        self.weather()?;
         Ok(())
+    }
+
+    /// The weather hash to send, 0 for none.
+    pub fn weather(&self) -> Result<u32, String> {
+        weather_hash(&self.world.weather)
     }
 
     /// Minutes since midnight of `world.time`.
@@ -143,9 +179,54 @@ impl Config {
     }
 }
 
+/// `world.weather` as the hash the game takes: empty is 0 (leave the game's weather), `0x...` is
+/// taken as written, and a name is hashed with Jenkins one-at-a-time over its lowercase ASCII
+/// (`joaat`, the same function as ScriptHook VI's `atStringHash`). Weather names and their hashes
+/// are ScriptHook VI's (`samples/trainer/trainer_models.inc` `kWeatherList`, names from
+/// ragetools/vi-data; commit 013488cf5df54dd37fa4eea86fb6bb32750ad223), where `SET_WEATHER_TYPE`
+/// with them was checked in game (`docs/TRAINER.md`, 2026-11-26 and 2026-12-06).
+pub fn weather_hash(text: &str) -> Result<u32, String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Ok(0);
+    }
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        return u32::from_str_radix(hex, 16).map_err(|_| format!("world.weather {t:?} is not a hex hash"));
+    }
+    if !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("world.weather {t:?} is not a weather name"));
+    }
+    Ok(joaat(t))
+}
+
+fn joaat(s: &str) -> u32 {
+    let mut h: u32 = 0;
+    for b in s.bytes() {
+        h = h.wrapping_add(b.to_ascii_lowercase() as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h.wrapping_add(h << 15)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weather_names_hash_to_the_cited_values() {
+        // ScriptHook VI samples/trainer/trainer_models.inc kWeatherList.
+        assert_eq!(weather_hash("SUNNY"), Ok(0x614A_1F91));
+        assert_eq!(weather_hash("THUNDERSTORM"), Ok(0x7C1C_4A13));
+        assert_eq!(weather_hash("HURRICANE"), Ok(0x320D_0951));
+        assert_eq!(weather_hash("AM_Sunny"), Ok(0x57F5_3C65));
+        assert_eq!(weather_hash(""), Ok(0));
+        assert_eq!(weather_hash("0x614A1F91"), Ok(0x614A_1F91));
+        assert!(weather_hash("sun ny").is_err());
+        assert!(weather_hash("0xZZ").is_err());
+    }
 
     #[test]
     fn example_file_parses() {
@@ -165,6 +246,8 @@ mod tests {
         assert!(Config::parse("[server]\ntick_rate = 0").is_err());
         assert!(Config::parse("[game]\nrequired_build = \"abc\"").is_err());
         assert!(Config::parse("[world]\ntime = \"25:00\"").is_err());
+        assert!(Config::parse("[combat]\nmax_range = 0").is_err());
+        assert!(Config::parse("[world]\nweather = \"not a name\"").is_err());
         assert!(Config::parse("[game]\nrequired_build = \"\"").unwrap().required_build().is_none());
     }
 }

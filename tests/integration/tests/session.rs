@@ -239,3 +239,100 @@ fn fifteen_simulated_minutes_stay_stable() {
     let (_, seen) = only_entity(&sim, 1);
     assert!(dist(alice_now.pos, seen.pos) < 3.0);
 }
+
+#[test]
+fn a_hit_seen_by_one_game_hurts_the_other_player_through_the_server() {
+    let mut sim = Sim::new(Sim::test_config());
+    two_players(&mut sim);
+    sim.run_for(3 * S);
+    // Both reported their health; each sees the other at full health.
+    assert_eq!(sim.server.vitals(vicemp_protocol::PlayerId(2)).map(|v| v.health), Some(200));
+    let (bob_in_alice, _) = only_entity(&sim, 0);
+    assert_eq!(sim.clients[0].game.entities[&bob_in_alice].vitals.health, 200);
+
+    // Alice's game sees Bob's character lose 30: Bob's own game loses 30, and Alice's copy of Bob
+    // follows Bob's report.
+    sim.clients[0].game.hurt(bob_in_alice, 30);
+    sim.run_for(S);
+    assert_eq!(sim.clients[1].game.vitals.health, 170, "Bob took the hit");
+    assert_eq!(sim.clients[0].session.combat.hits_sent, 1);
+    assert_eq!(sim.clients[1].session.combat.damage_taken, 1);
+    assert_eq!(sim.clients[0].game.entities[&bob_in_alice].vitals.health, 170);
+    assert_eq!(sim.server.metrics.hits_forwarded, 1);
+
+    // Healing in Bob's own game shows in Alice's, and is not mistaken for a hit.
+    sim.clients[1].game.vitals.health = 200;
+    sim.run_for(S);
+    assert_eq!(sim.clients[0].game.entities[&bob_in_alice].vitals.health, 200);
+    assert_eq!(sim.clients[0].session.combat.hits_sent, 1, "no hit from a heal");
+}
+
+#[test]
+fn a_killing_blow_kills_in_both_games_and_a_respawn_brings_the_character_back() {
+    let mut sim = Sim::new(Sim::test_config());
+    two_players(&mut sim);
+    sim.run_for(3 * S);
+    let (bob_in_alice, _) = only_entity(&sim, 0);
+    sim.clients[0].game.hurt(bob_in_alice, 200);
+    sim.run_for(S);
+    assert_eq!(sim.clients[1].game.vitals.health, 0, "Bob died in his own game");
+    assert_eq!(sim.server.metrics.deaths, 1);
+    // Dead players take no more hits.
+    sim.clients[0].game.hurt(bob_in_alice, 10);
+    sim.run_for(S);
+    assert_eq!(sim.server.metrics.hits_forwarded, 1);
+
+    // Bob's game respawns him: Alice's dead copy is replaced by a live one.
+    sim.clients[1].game.vitals.health = 200;
+    sim.run_for(S);
+    let (bob_again, _) = only_entity(&sim, 0);
+    assert_ne!(bob_again, bob_in_alice, "the dead ped was replaced");
+    assert_eq!(sim.clients[0].game.entities[&bob_again].vitals.health, 200);
+    assert_eq!(sim.clients[0].session.combat.recreated, 1);
+}
+
+#[test]
+fn hits_are_refused_without_pvp_and_beyond_the_limits() {
+    let mut cfg = Sim::test_config();
+    cfg.combat.pvp = false;
+    let mut sim = Sim::new(cfg);
+    two_players(&mut sim);
+    sim.run_for(3 * S);
+    let (bob_in_alice, _) = only_entity(&sim, 0);
+    sim.clients[0].game.hurt(bob_in_alice, 30);
+    sim.run_for(S);
+    assert_eq!(sim.clients[1].game.vitals.health, 200, "pvp off: Bob is untouched");
+    assert_eq!(sim.server.metrics.hits_rejected, 1);
+
+    let mut cfg = Sim::test_config();
+    cfg.combat.max_damage_per_hit = 50;
+    cfg.combat.max_range = 5.0;
+    let mut sim = Sim::new(cfg);
+    sim.add_client(ClientConfig::new("Alice"), Path::Stand { at: [0.0, 0.0, 10.0] });
+    sim.add_client(ClientConfig::new("Bob"), Path::Stand { at: [3.0, 0.0, 10.0] });
+    sim.run_for(3 * S);
+    let (bob_in_alice, _) = only_entity(&sim, 0);
+    sim.clients[0].game.hurt(bob_in_alice, 120);
+    sim.run_for(S);
+    assert_eq!(sim.clients[1].game.vitals.health, 200, "more than one hit may claim");
+    sim.clients[0].game.hurt(bob_in_alice, 20);
+    sim.run_for(S);
+    assert_eq!(sim.clients[1].game.vitals.health, 180, "within the limits");
+    assert_eq!(sim.server.metrics.hits_rejected, 1);
+}
+
+#[test]
+fn a_game_without_health_support_still_plays() {
+    use vicemp_game_api::Capability;
+    let mut sim = Sim::new(Sim::test_config());
+    two_players(&mut sim);
+    sim.clients[0].game =
+        std::mem::replace(&mut sim.clients[0].game, vicemp_game_api_mock::MockGame::new(Path::Stand { at: [0.0; 3] }))
+            .without(&[Capability::ReadHealth, Capability::WriteHealth, Capability::DamageLocalPlayer]);
+    sim.run_for(3 * S);
+    only_entity(&sim, 0);
+    only_entity(&sim, 1);
+    let log = sim.clients[0].session.take_log();
+    assert!(log.iter().any(|l| l.contains("ReadHealth")), "the gap is logged once: {log:?}");
+    assert_eq!(sim.server.metrics.hits_forwarded, 0);
+}

@@ -57,6 +57,56 @@ pub enum Event {
     Weather {
         kind: u32,
     },
+    /// c→s: the sender's own character's health, sent when it changes.
+    ReportVitals {
+        vitals: Vitals,
+    },
+    /// s→c: a player character's health, as its owner last reported it.
+    Vitals {
+        id: NetId,
+        vitals: Vitals,
+    },
+    /// c→s: the sender's game saw `target` (a player character it shows) lose `amount` health.
+    /// A claim, checked by the server before anything happens.
+    Hit {
+        target: NetId,
+        amount: u16,
+    },
+    /// s→c: apply `amount` damage to your own character; `by` dealt it.
+    Damage {
+        by: PlayerId,
+        amount: u16,
+    },
+}
+
+/// Largest health value accepted. Far above what the game uses (200 for a player); it only keeps
+/// garbage out.
+pub const MAX_HEALTH: u16 = 10_000;
+
+/// A character's health: `health` of `max`; 0 is dead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Vitals {
+    pub health: u16,
+    pub max: u16,
+}
+
+impl Vitals {
+    fn encode(&self, w: &mut Writer) {
+        w.u16(self.health);
+        w.u16(self.max);
+    }
+
+    fn decode(r: &mut Reader) -> Result<Self> {
+        let v = Self { health: r.u16()?, max: r.u16()? };
+        if v.max == 0 || v.max > MAX_HEALTH || v.health > v.max {
+            return Err(Error::BadValue("vitals"));
+        }
+        Ok(v)
+    }
+
+    pub fn dead(&self) -> bool {
+        self.health == 0
+    }
 }
 
 const T_PLAYER_JOINED: u16 = 1;
@@ -66,6 +116,10 @@ const T_ENTITY_DESPAWN: u16 = 4;
 const T_OWNER_CHANGED: u16 = 5;
 const T_WORLD_TIME: u16 = 6;
 const T_WEATHER: u16 = 7;
+const T_REPORT_VITALS: u16 = 8;
+const T_VITALS: u16 = 9;
+const T_HIT: u16 = 10;
+const T_DAMAGE: u16 = 11;
 
 impl Event {
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -108,6 +162,25 @@ impl Event {
                 w.u16(T_WEATHER);
                 w.u32(*kind);
             }
+            Event::ReportVitals { vitals } => {
+                w.u16(T_REPORT_VITALS);
+                vitals.encode(&mut w);
+            }
+            Event::Vitals { id, vitals } => {
+                w.u16(T_VITALS);
+                w.u32(id.0);
+                vitals.encode(&mut w);
+            }
+            Event::Hit { target, amount } => {
+                w.u16(T_HIT);
+                w.u32(target.0);
+                w.u16(*amount);
+            }
+            Event::Damage { by, amount } => {
+                w.u16(T_DAMAGE);
+                w.u16(by.0);
+                w.u16(*amount);
+            }
         }
         if w.buf.len() > MAX_EVENT_LEN {
             return Err(Error::TooBig(w.buf.len()));
@@ -141,6 +214,22 @@ impl Event {
                 Event::WorldTime { minutes, ms_per_minute: r.u32()? }
             }
             T_WEATHER => Event::Weather { kind: r.u32()? },
+            T_REPORT_VITALS => Event::ReportVitals { vitals: Vitals::decode(&mut r)? },
+            T_VITALS => Event::Vitals { id: net_id(&mut r)?, vitals: Vitals::decode(&mut r)? },
+            T_HIT => {
+                let target = net_id(&mut r)?;
+                match r.u16()? {
+                    0 => return Err(Error::BadValue("hit of 0")),
+                    amount => Event::Hit { target, amount },
+                }
+            }
+            T_DAMAGE => {
+                let by = player(&mut r)?;
+                match r.u16()? {
+                    0 => return Err(Error::BadValue("damage of 0")),
+                    amount => Event::Damage { by, amount },
+                }
+            }
             t => return Err(Error::UnknownEvent(t)),
         };
         r.finish()?;
@@ -182,7 +271,31 @@ mod tests {
             Event::OwnerChanged { id: NetId(77), owner: Owner::Server },
             Event::WorldTime { minutes: 720, ms_per_minute: 2000 },
             Event::Weather { kind: 42 },
+            Event::ReportVitals { vitals: Vitals { health: 150, max: 200 } },
+            Event::Vitals { id: NetId(77), vitals: Vitals { health: 0, max: 200 } },
+            Event::Hit { target: NetId(77), amount: 25 },
+            Event::Damage { by: PlayerId(2), amount: 25 },
         ]
+    }
+
+    #[test]
+    fn rejects_impossible_vitals_and_zero_hits() {
+        let bad = |health: u16, max: u16| {
+            let mut w = Writer::new();
+            w.u16(T_REPORT_VITALS);
+            w.u16(health);
+            w.u16(max);
+            Event::decode(&w.buf).is_err()
+        };
+        assert!(bad(201, 200), "health above max");
+        assert!(bad(0, 0), "max 0");
+        assert!(bad(1, MAX_HEALTH + 1), "absurd max");
+        assert!(!bad(0, 200), "dead is fine");
+        let mut w = Writer::new();
+        w.u16(T_HIT);
+        w.u32(5);
+        w.u16(0);
+        assert!(Event::decode(&w.buf).is_err());
     }
 
     #[test]

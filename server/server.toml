@@ -25,5 +25,15 @@ max_visible_entities = 128
 [world]
 time = "12:00"
 ms_per_minute = 2000
-weather = 0
+# A weather name (SUNNY, OVERCAST, FOG, RAIN, THUNDERSTORM, HURRICANE, ...) or its hash as
+# "0x...". Empty leaves each player's own weather.
+weather = ""
 max_entities = 4096
+
+[combat]
+# Players can hurt each other. Each client reports the hits its game sees on other players;
+# the server checks them against these limits before the victim's game applies any damage.
+pvp = true
+max_range = 300.0
+max_damage_per_hit = 200
+max_hits_per_second = 20

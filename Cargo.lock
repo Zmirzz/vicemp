@@ -386,7 +386,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vicemp-bot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-client-core",
  "vicemp-game-api-mock",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "vicemp-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-client-core",
  "vicemp-game-api",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "vicemp-client-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-game-api",
  "vicemp-game-api-mock",
@@ -419,28 +419,28 @@ dependencies = [
 
 [[package]]
 name = "vicemp-entities"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-protocol",
 ]
 
 [[package]]
 name = "vicemp-game-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-protocol",
 ]
 
 [[package]]
 name = "vicemp-game-api-mock"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-game-api",
 ]
 
 [[package]]
 name = "vicemp-integration-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-client-core",
  "vicemp-game-api",
@@ -451,21 +451,21 @@ dependencies = [
 
 [[package]]
 name = "vicemp-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "vicemp-scripthook"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-game-api",
 ]
 
 [[package]]
 name = "vicemp-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "toml",
@@ -478,14 +478,14 @@ dependencies = [
 
 [[package]]
 name = "vicemp-transport"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-protocol",
 ]
 
 [[package]]
 name = "vicemp-vodka-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vicemp-game-api",
  "windows-sys",
