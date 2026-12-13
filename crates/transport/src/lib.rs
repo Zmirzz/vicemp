@@ -1,0 +1,21 @@
+//! ViceMP transport: sequencing, acks and reliable ordered events ([`Connection`]), NTP-style
+//! clock sync ([`ClockSync`]), snapshot interpolation ([`InterpBuffer`]) and rate limiting
+//! ([`TokenBucket`]).
+//!
+//! Nothing here does I/O or reads a clock: callers pass times in microseconds and own their
+//! sockets. That keeps every part deterministic under test and usable from the client's network
+//! thread, the dedicated server and simulated clients alike. Much of it is ported from
+//! ReVIvedMP's `revived-net` (see UPSTREAM.md).
+
+mod bucket;
+mod clock;
+mod connection;
+mod interp;
+mod seq;
+
+pub use bucket::TokenBucket;
+pub use clock::{ClockSync, Sample};
+pub use connection::{Connection, MAX_QUEUED, QueueFull, Received, Stats};
+pub use interp::{DEFAULT_DELAY_US, DEFAULT_MAX_EXTRAPOLATION_US, InterpBuffer, SampleKind};
+pub use seq::{seq_diff, seq_newer};
+pub use vicemp_protocol as protocol;
