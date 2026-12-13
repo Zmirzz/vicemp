@@ -55,7 +55,7 @@ always sets, overriding your environment:
 |----------|--------|-------|
 | `LARP_DATA_DIR` | `portable\data` | test saves (none at first) and Vodka `settings.ini` |
 | `LARP_CACHE_DIR` | `portable\cache` | shader and image cache; rebuilt on the first run unless imported |
-| `LARP_MODS_DIR` | `portable\mods` | `vicemp.dll` and the ScriptHook VI bundle (copied there), `vicemp.log`, `shvi\shvi.log` |
+| `LARP_MODS_DIR` | `portable\mods` | the ScriptHook VI bundle and the plugin as `shvi\plugins\vicemp.asi` (copied there), `shvi\shvi.log`, `shvi\plugins\vicemp.log`; with `-NoScriptHook`, `vicemp.dll` and `vicemp.log` |
 | `LARP_MNK_BINDINGS` | `portable\bindings.ini` | keybinds; Vodka writes defaults if missing and saves rebinds here |
 
 Not applied in test runs: the MFG unlocker (the Vodka launcher writes a file beside `vodka.exe`

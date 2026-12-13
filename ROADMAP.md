@@ -36,7 +36,8 @@ multiplayer without an isolated data folder.
    **Researched 2026-12-13** (RESEARCH.md §9): Vodka has no chaining; the candidate is ScriptHook
    VI's tick after the outermost `script_call`, used as a ScriptHook VI plugin (bundled, D10).
    **Seen running in the world under Vodka 2026-12-13** (COMPATIBILITY.md §5), not once per
-   frame and not on the menu. Next: a counting-only ViceMP plugin on `tick_register`.
+   frame and not on the menu. Built: `vicemp.dll` as a ScriptHook VI plugin whose tick only
+   counts (`crates/scripthook`); next, run it in the game.
 4. Investigate a native-call host as a Vodka plugin (RESEARCH.md §5). Prefer named, checkable
    natives over raw addresses.
 5. Verify, one at a time: read local player position/rotation; create a remote ped; move it;

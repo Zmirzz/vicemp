@@ -33,10 +33,10 @@ written; **[open]** not decided.
                      └───────────────▲───────────────────────────┬─────────────┘
                                      │ UDP, protocol v1          │
 ┌────────────────────────────────────┴───────────────────────────▼─────────────┐
-│ client plugin vicemp.dll (apps/client), loaded by Vodka from mods\           │
+│ client plugin vicemp.dll (apps/client), a ScriptHook VI plugin (D10)         │
 │  network thread: client-core::ClientSession (sans-IO) + UdpSocket  [designed]│
-│  game thread   : GameThreadQueue → GameApi impl                    [designed]│
-│  today         : waits for the title image, identifies the build, logs [built]│
+│  game thread   : ScriptHook VI tick → GameThreadQueue → GameApi    [designed]│
+│  today         : identifies the build; the tick only counts           [built]│
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -48,9 +48,10 @@ written; **[open]** not decided.
 | `crates/game-api` | `GameApi` trait, capabilities, known builds, game-thread job queue | built |
 | `crates/game-api-mock` | **Test-only** fake game | built |
 | `crates/vodka-adapter` | Detects the Vodka-mapped title image and reads its PE identity | built (Windows) |
+| `crates/scripthook` | Checked binding to the ScriptHook VI plugin ABI (through `tick_register`), tick counter | built; tick counting not yet run in the game |
 | `crates/client-core` | Client session state machine driving a `GameApi` | built, tested against the mock only |
 | `apps/server` | Dedicated server binary + sans-IO core | built |
-| `apps/client` | `vicemp.dll` plugin entry point | built; never run under Vodka by this project |
+| `apps/client` | `vicemp.dll` plugin: `DllMain`, `shvi_plugin_load` | built; run under Vodka (COMPATIBILITY.md §5), not yet as a ScriptHook VI plugin |
 | `tools/bot` | Simulated UDP clients backed by the mock | built |
 | `tests/integration` | Multi-client simulations (virtual clock, latency, loss) | built |
 

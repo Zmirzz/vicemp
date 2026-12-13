@@ -1,16 +1,19 @@
-//! `vicemp.dll`: the ViceMP client plugin, loaded by Vodka from its `mods` folder.
+//! `vicemp.dll`: the ViceMP client plugin.
 //!
-//! **Current scope (Phase 1).** The plugin loads, writes `vicemp.log` beside itself, waits for
-//! Vodka to map the title image, identifies the game build through `vicemp-vodka-adapter`, logs
-//! the adapter's capabilities, and stops there. It installs **no hooks** and writes **no game
-//! memory**: the game-thread tick and the engine operations a multiplayer session needs are not
-//! verified under Vodka yet (COMPATIBILITY.md, ROADMAP.md Phase 2). Joining a server is not
-//! started, because a session without a game-thread tick could not do anything correct.
-//! Multiplayer also requires a test data folder ([`save_isolation`]), so testing never touches
-//! the player's own saves.
+//! It is loaded as a ScriptHook VI plugin (`shvi\plugins\vicemp.asi`, ARCHITECTURE.md D10),
+//! or, without ScriptHook VI, by Vodka from its `mods` folder.
 //!
-//! Vodka loads every `mods\*.dll` with `LoadLibraryW` before the title starts (Vodka
-//! `apps/larp/src/mods.rs`), so `DllMain` runs under the loader lock: it only starts a thread.
+//! **Current scope (Phase 2 step 3).** The plugin loads, writes `vicemp.log` beside itself, waits
+//! for the title image, identifies the game build through `vicemp-vodka-adapter` and logs the
+//! adapter's capabilities. Under ScriptHook VI it also registers a tick callback that **only
+//! counts** ([`vicemp_scripthook::TickCounter`]) and logs the tick rate from its own thread. It
+//! installs **no hooks of its own**, calls **no natives** and writes **no game memory**. Joining a
+//! server is not started: no game operation is verified yet (COMPATIBILITY.md). Multiplayer also
+//! requires a test data folder ([`save_isolation`]), so testing never touches the player's own
+//! saves.
+//!
+//! Both loaders call `LoadLibrary`, so `DllMain` runs under the loader lock: it only starts a
+//! thread.
 
 pub mod log;
 pub mod probe;
@@ -19,7 +22,18 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use vicemp_game_api::GameApi;
+use vicemp_scripthook::{Shared, TickSnapshot};
 use vicemp_vodka_adapter::{DetectError, VodkaAdapter};
+
+/// State shared with the ScriptHook VI entry points (`shvi_plugin_load` and the tick).
+pub static SHVI: Shared = Shared::new();
+
+/// How long the plugin thread waits for ScriptHook VI to call `shvi_plugin_load`. ScriptHook VI
+/// calls it right after `LoadLibrary` returns; Vodka never does.
+pub const SHVI_LOAD_WAIT: Duration = Duration::from_secs(5);
+
+/// How often the tick rate is logged.
+pub const TICK_REPORT_EVERY: Duration = Duration::from_secs(10);
 
 /// How long to wait for the title image before giving up.
 pub const IMAGE_WAIT: Duration = Duration::from_secs(600);
@@ -92,7 +106,50 @@ pub fn plugin_main(log: &log::Log) {
     if let Some(server) = std::env::var("VICEMP_PROBE").ok().filter(|s| !s.trim().is_empty()) {
         run_probe(log, server.trim(), &image.module_name);
     }
-    log.line("multiplayer session not started: no verified game-thread tick under Vodka yet (see COMPATIBILITY.md)");
+    let waited = Instant::now();
+    while SHVI.state() == Shared::NONE && waited.elapsed() < SHVI_LOAD_WAIT {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    match SHVI.state() {
+        Shared::TICKING => {
+            log.line("game-thread tick: ScriptHook VI tick registered (counting only, no game calls)");
+            log.line("multiplayer session not started: no game operation is verified yet (see COMPATIBILITY.md)");
+            watch_ticks(log, &SHVI, TICK_REPORT_EVERY, None);
+        }
+        Shared::REFUSED => log.line("game-thread tick: off (ViceMP refused ScriptHook VI's load call; shvi.log has the reason)"),
+        _ => {
+            log.line("game-thread tick: off (not loaded by ScriptHook VI)");
+            log.line("multiplayer session not started: no game-thread tick");
+        }
+    }
+}
+
+/// Logs when the first tick arrives, then the tick rate every `every`. Runs on the plugin's own
+/// thread, never the game's: the tick only counts. `reports` limits the number of rate lines
+/// (for tests); `None` runs for the life of the process.
+pub fn watch_ticks(log: &log::Log, shared: &Shared, every: Duration, reports: Option<usize>) {
+    let start = Instant::now();
+    while shared.ticks.snapshot().count == 0 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let first = shared.ticks.snapshot();
+    log.line(&format!(
+        "first tick {:.1} s after registering, on thread {} (no tick runs before a save is loaded)",
+        start.elapsed().as_secs_f64(),
+        first.thread
+    ));
+    let mut last: TickSnapshot = first;
+    let mut at = Instant::now();
+    let mut done = 0;
+    while reports.is_none_or(|n| done < n) {
+        std::thread::sleep(every);
+        let now = shared.ticks.snapshot();
+        let report = now.since(&last, at.elapsed());
+        log.line(&format!("ticks: {report} (total {})", now.count));
+        last = now;
+        at = Instant::now();
+        done += 1;
+    }
 }
 
 /// `VICEMP_PROBE=host:port`: join that server, log its answer, leave (see [`probe`]).
@@ -120,6 +177,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tick_watch_logs_first_tick_and_rate() {
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+        let path = std::env::temp_dir().join(format!("vicemp-ticks-{}.log", std::process::id()));
+        let log = log::Log::open(&path);
+        let ticker = std::thread::spawn(move || {
+            for i in 0..400u32 {
+                shared.ticks.record(if i < 200 { 11 } else { 12 });
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        watch_ticks(&log, shared, Duration::from_millis(200), Some(2));
+        ticker.join().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(text.contains("first tick"), "{text}");
+        assert!(text.contains("on thread 11"), "{text}");
+        assert_eq!(text.matches("ticks: ").count(), 2, "{text}");
+    }
+
+    #[test]
     fn isolation_needs_a_marked_data_dir() {
         assert!(save_isolation(None).is_err());
         assert!(save_isolation(Some(Path::new(""))).is_err());
@@ -129,6 +206,63 @@ mod tests {
         std::fs::write(dir.join(TEST_DATA_MARKER), "test").unwrap();
         assert_eq!(save_isolation(Some(&dir)).unwrap(), dir);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// ScriptHook VI entry points (`shvi.h`: `shvi_plugin_load`, a tick callback).
+#[cfg(windows)]
+mod shvi_entry {
+    use super::SHVI;
+    use std::ffi::{c_int, c_void};
+    use std::sync::atomic::Ordering;
+    use vicemp_scripthook::{
+        ApiPrefix, Host, SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED, SHVI_OK, Shared, status_text, supported_build,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+
+    /// Any address inside this DLL identifies it to the host (`SHVI_THIS_MODULE`).
+    static MODULE_ANCHOR: u8 = 0;
+
+    /// Runs on the game's script thread, once per ScriptHook VI tick. Only atomic counters: no
+    /// allocation, no lock, no I/O, nothing that can panic (rule 9: never block the game thread).
+    unsafe extern "C" fn on_tick(_user: *mut c_void) {
+        // SAFETY: no preconditions.
+        SHVI.ticks.record(unsafe { GetCurrentThreadId() });
+    }
+
+    /// # Safety
+    /// Called by ScriptHook VI with its API table.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn shvi_plugin_load(api: *const ApiPrefix) -> c_int {
+        // SAFETY: the host's table, valid for the process.
+        let host = match unsafe { Host::from_raw(api) } {
+            Ok(h) => h,
+            Err(_) => {
+                SHVI.state.store(Shared::REFUSED, Ordering::Release);
+                return SHVI_E_ABI_MISMATCH;
+            }
+        };
+        let (major, minor) = host.abi();
+        let build = host.game_build();
+        let Some(known) = supported_build(build) else {
+            host.log(&format!("ViceMP: game build {build} is not supported; not ticking"));
+            SHVI.state.store(Shared::REFUSED, Ordering::Release);
+            return SHVI_E_UNSUPPORTED;
+        };
+        let module = &MODULE_ANCHOR as *const u8 as *mut c_void;
+        // SAFETY: `module` is in this DLL; `on_tick` takes no user data.
+        match unsafe { host.tick_register(module, on_tick, std::ptr::null_mut()) } {
+            Ok(()) => {
+                host.log(&format!("ViceMP: ABI {major}.{minor}, {}; tick registered (counting only)", known.label));
+                SHVI.state.store(Shared::TICKING, Ordering::Release);
+                SHVI_OK
+            }
+            Err(rc) => {
+                host.log(&format!("ViceMP: tick_register refused: {}", status_text(rc)));
+                SHVI.state.store(Shared::REFUSED, Ordering::Release);
+                rc
+            }
+        }
     }
 }
 

@@ -7,6 +7,7 @@ members = [
     "crates/game-api",
     "crates/game-api-mock",
     "crates/vodka-adapter",
+    "crates/scripthook",
     "crates/client-core",
     "apps/server",
     "apps/client",
@@ -28,6 +29,7 @@ vicemp-entities = { path = "crates/entities" }
 vicemp-game-api = { path = "crates/game-api" }
 vicemp-game-api-mock = { path = "crates/game-api-mock" }
 vicemp-vodka-adapter = { path = "crates/vodka-adapter" }
+vicemp-scripthook = { path = "crates/scripthook" }
 vicemp-client-core = { path = "crates/client-core" }
 vicemp-server = { path = "apps/server" }
 

@@ -25,6 +25,12 @@ From **Vodka** (GPL-3.0-or-later), commit `ad61e45734ef790fe2de3f16e425eb566e48f
 |-------------|--------|--------------|
 | `scripts/vodka-test.ps1` | `launcher/src-tauri/src/process.rs` `prepare_command` | Re-expressed in PowerShell: same command and `LARP_*` variables for Play, with data, cache, mods and keybinds pointed at ViceMP's portable folder; MFG unlocker left out |
 
+From **ScriptHook VI** (GPL-3.0-or-later), commit `013488cf5df54dd37fa4eea86fb6bb32750ad223`:
+
+| ViceMP file | Origin | What changed |
+|-------------|--------|--------------|
+| `crates/scripthook/src/lib.rs` | `sdk/include/shvi/shvi.h` | The `shvi_api` prefix through ABI 1.1 (`tick_register`), status codes and the `SHVI_API_HAS` size rule re-expressed in Rust, with checks before use |
+
 ## Bundled components (built from source, unmodified)
 
 | Component | Licence | Source | How |

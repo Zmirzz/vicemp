@@ -1,6 +1,6 @@
 [package]
 name = "vicemp-client"
-description = "ViceMP client plugin: a native Windows x64 DLL for Vodka's mods folder"
+description = "ViceMP client plugin: a native Windows x64 DLL, loaded as a ScriptHook VI plugin (or by Vodka's mods folder)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 vicemp-game-api.workspace = true
 vicemp-vodka-adapter.workspace = true
+vicemp-scripthook.workspace = true
 vicemp-protocol.workspace = true
 vicemp-transport.workspace = true
 
