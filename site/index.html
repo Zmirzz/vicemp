@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Follow ViceMP, an open-source multiplayer platform in development for GTA VI on Windows through Vodka.">
+  <meta name="theme-color" content="#11131f">
+  <title>ViceMP / Open multiplayer for GTA VI</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="shell masthead">
+    <a class="brand" href="#main"><span class="mark" aria-hidden="true"></span>ViceMP</a>
+    <nav aria-label="Main navigation">
+      <a href="#status">Status</a>
+      <a href="#quickstart">Quickstart</a>
+      <a class="source" href="../">Source <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="shell hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="phase"><span aria-hidden="true"></span> Phase 2 · In development</p>
+        <h1 id="hero-title">Open multiplayer<br>for GTA VI.</h1>
+        <p>ViceMP is an open-source project building a dedicated server, client plugin, and wire protocol for the Xbox Series build of GTA VI on Windows through Vodka.</p>
+        <div class="actions">
+          <a class="button" href="#quickstart">Run the simulation</a>
+          <a class="text-link" href="../ROADMAP.md">Read the roadmap <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+
+      <figure class="topology">
+        <div class="plot">
+          <div class="topology-label">Network simulation</div>
+          <div class="signal" aria-hidden="true"></div>
+          <div class="node server"><span class="node-light" aria-hidden="true"></span>Dedicated server</div>
+          <div class="node bot-one"><span class="node-light" aria-hidden="true"></span>Bot 01</div>
+          <div class="node bot-two"><span class="node-light" aria-hidden="true"></span>Bot 02</div>
+        </div>
+        <figcaption>Two simulated clients exchanged player updates over UDP.</figcaption>
+      </figure>
+    </section>
+
+    <section class="shell section" id="status" aria-labelledby="status-title">
+      <div class="section-header">
+        <h2 id="status-title">What’s working</h2>
+        <a class="text-link" href="../COMPATIBILITY.md#5-verification-record">Verification record <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="status-grid">
+        <article class="status">
+          <span class="status-label">Simulated clients</span>
+          <h3>Two clients over UDP</h3>
+          <p>Two bots joined the dedicated server, saw each other, and disconnected cleanly.</p>
+        </article>
+        <article class="status">
+          <span class="status-label">Game experiments</span>
+          <h3>Verified under Vodka</h3>
+          <p>The plugin joined a server on the same PC. Separate tests verified reading player position and spawning and removing one pedestrian.</p>
+        </article>
+        <article class="status">
+          <span class="status-label next">Phase 2 milestone</span>
+          <h3>First two-machine session</h3>
+          <p>Two real clients still need to see each other, sync position and rotation, and remove remote players on disconnect.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="shell section quickstart" id="quickstart" aria-labelledby="quickstart-title">
+      <div>
+        <h2 id="quickstart-title">Run it locally</h2>
+        <p>Use stable Rust 1.85 or newer. From the repository root, start the dedicated server in one terminal and connect two simulated clients in another. The simulation runs without GTA VI.</p>
+        <a class="text-link" href="../CONTRIBUTING.md">Contributor guide <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="terminal">
+        <p>Terminal 1 / Dedicated server</p>
+        <pre tabindex="0"><code>cargo run --release -p vicemp-server -- --config server/server.toml</code></pre>
+        <p>Terminal 2 / Simulated clients</p>
+        <pre tabindex="0"><code>cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell footer">
+    <div>
+      <a class="brand" href="#main"><span class="mark" aria-hidden="true"></span>ViceMP</a>
+      <p>Independent project, unaffiliated with Rockstar Games, Take-Two, or Microsoft. ViceMP ships no game files.</p>
+    </div>
+    <nav aria-label="Project documentation">
+      <a href="../ARCHITECTURE.md">Architecture</a>
+      <a href="../docs/protocol/wire-v1.md">Wire protocol</a>
+      <a href="../LICENSE">GPL-3.0-or-later</a>
+    </nav>
+  </footer>
+</body>
+</html>

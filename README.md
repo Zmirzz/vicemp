@@ -4,9 +4,10 @@ An open-source, general-purpose multiplayer platform for the Xbox Series build o
 running on Windows through the [Vodka](https://github.com/skuza-oss/vodka) compatibility layer: a dedicated
 server, a client plugin and a documented wire protocol. ViceMP is a platform, not a gamemode.
 
-**Status: early foundation. It does not yet work in the game.** The server, protocol and sync
-logic are built and tested with simulated clients. The client plugin identifies the game build
-and nothing more; no game capability has been verified yet. See COMPATIBILITY.md.
+**Status: Phase 2, first real session.** Two simulated clients have joined the dedicated server
+over UDP. Under Vodka, the plugin joined a server on the same PC. Separate in-game experiments
+verified reading player position and spawning and removing one pedestrian. Two-machine
+multiplayer remains unverified. See the [verification record](COMPATIBILITY.md#5-verification-record).
 
 ViceMP is not affiliated with Rockstar Games, Take-Two or Microsoft, never contacts their
 services, and ships no game files. You need your own legally obtained copy of the game.
@@ -17,6 +18,13 @@ services, and ships no game files. You need your own legally obtained copy of th
 cargo run --release -p vicemp-server -- --config server/server.toml
 cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f
 ```
+
+## Project site
+
+Open [site/index.html](site/index.html) for a local preview. To deploy from a GitHub repository,
+set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. Run **Deploy
+project site to GitHub Pages** from the Actions tab on `main` for the first deployment. Later
+pushes to `main` that change the site or workflow deploy automatically.
 
 ## Documents
 
