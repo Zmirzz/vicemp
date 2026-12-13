@@ -63,6 +63,9 @@ pub struct MockGame {
     pub weather: Option<u32>,
     /// The local player's health.
     pub vitals: Vitals,
+    /// Where a server teleport put the local player; it then stays there instead of following
+    /// `path`.
+    pub teleported: Option<[f64; 3]>,
     next_handle: u64,
     caps: CapabilitySet,
 }
@@ -77,6 +80,7 @@ impl MockGame {
             world_time: None,
             weather: None,
             vitals: MOCK_VITALS,
+            teleported: None,
             next_handle: 1,
             caps: CapabilitySet::of(&Capability::ALL),
         }
@@ -131,7 +135,11 @@ impl GameApi for MockGame {
             return Err(GameError::NotReady);
         }
         let vitals = self.caps.has(Capability::ReadHealth).then_some(self.vitals);
-        Ok(LocalPlayer { transform: self.path.at(self.time_s), model: 0x1234, vitals })
+        let mut transform = self.path.at(self.time_s);
+        if let Some(pos) = self.teleported {
+            transform.pos = pos;
+        }
+        Ok(LocalPlayer { transform, model: 0x1234, vitals })
     }
 
     fn create_remote_player(&mut self, spec: &RemotePlayerSpec) -> GameResult<GameHandle> {
@@ -181,6 +189,26 @@ impl GameApi for MockGame {
     fn damage_local_player(&mut self, amount: u16) -> GameResult<()> {
         self.check(Capability::DamageLocalPlayer)?;
         self.vitals.health = self.vitals.health.saturating_sub(amount);
+        Ok(())
+    }
+
+    fn teleport_local_player(&mut self, pos: [f64; 3]) -> GameResult<()> {
+        self.check(Capability::TeleportLocalPlayer)?;
+        if self.readiness != Readiness::InWorld {
+            return Err(GameError::NotReady);
+        }
+        self.teleported = Some(pos);
+        Ok(())
+    }
+
+    fn set_local_player_health(&mut self, health: u16) -> GameResult<()> {
+        self.check(Capability::SetLocalHealth)?;
+        // Whether the real game brings a dead player back this way is not known; the mock refuses,
+        // the case a client must survive.
+        if self.vitals.dead() && health > 0 {
+            return Err(GameError::Failed("the local player is dead".into()));
+        }
+        self.vitals.health = health.min(self.vitals.max);
         Ok(())
     }
 

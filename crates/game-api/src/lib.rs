@@ -28,7 +28,7 @@ pub struct ApiVersion {
     pub minor: u16,
 }
 
-pub const GAME_API_VERSION: ApiVersion = ApiVersion { major: 0, minor: 2 };
+pub const GAME_API_VERSION: ApiVersion = ApiVersion { major: 0, minor: 3 };
 
 /// One thing a game adapter can do. Adapters report the set they support; the platform asks
 /// before relying on one and degrades (or refuses to join) when one is missing.
@@ -54,10 +54,14 @@ pub enum Capability {
     WriteHealth,
     /// Apply damage to the local player.
     DamageLocalPlayer,
+    /// Move the local player's character (a server teleport).
+    TeleportLocalPlayer,
+    /// Set the local player's health (a server heal or kill).
+    SetLocalHealth,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 17] = [
+    pub const ALL: [Capability; 19] = [
         Capability::DetectBuild,
         Capability::DetectReadiness,
         Capability::ReadLocalPlayer,
@@ -75,6 +79,8 @@ impl Capability {
         Capability::ReadHealth,
         Capability::WriteHealth,
         Capability::DamageLocalPlayer,
+        Capability::TeleportLocalPlayer,
+        Capability::SetLocalHealth,
     ];
 }
 
@@ -236,6 +242,16 @@ pub trait GameApi {
         Err(GameError::Unsupported(Capability::DamageLocalPlayer))
     }
 
+    /// Puts the local player's character at `pos`, in the frame [`LocalPlayer::transform`] reports.
+    fn teleport_local_player(&mut self, _pos: [f64; 3]) -> GameResult<()> {
+        Err(GameError::Unsupported(Capability::TeleportLocalPlayer))
+    }
+
+    /// Sets the local player's health (0 kills; above its maximum is its maximum).
+    fn set_local_player_health(&mut self, _health: u16) -> GameResult<()> {
+        Err(GameError::Unsupported(Capability::SetLocalHealth))
+    }
+
     /// Sets the time of day, minutes since midnight.
     fn set_world_time(&mut self, _minutes: u16) -> GameResult<()> {
         Err(GameError::Unsupported(Capability::SetWorldTime))
@@ -264,6 +280,8 @@ mod tests {
         assert_eq!(g.local_player(), Err(GameError::Unsupported(Capability::ReadLocalPlayer)));
         assert_eq!(g.destroy_entity(GameHandle(1)), Err(GameError::Unsupported(Capability::DestroyEntity)));
         assert_eq!(g.set_weather(1), Err(GameError::Unsupported(Capability::SetWeather)));
+        assert_eq!(g.teleport_local_player([0.0; 3]), Err(GameError::Unsupported(Capability::TeleportLocalPlayer)));
+        assert_eq!(g.set_local_player_health(1), Err(GameError::Unsupported(Capability::SetLocalHealth)));
         assert_eq!(g.readiness(), Readiness::Unknown);
         assert_eq!(g.api_version(), GAME_API_VERSION);
     }

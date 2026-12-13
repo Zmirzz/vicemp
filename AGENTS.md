@@ -29,7 +29,7 @@ Read this before changing anything. CONTRIBUTING.md applies too; where they diff
 
 ## Where things are
 
-- Wire format: `crates/protocol`, spec `docs/protocol/wire-v2.md` (update both together).
+- Wire format: `crates/protocol`, spec `docs/protocol/wire.md` (update both together).
 - Server logic: `apps/server/src/lib.rs` (sans-IO; test through `tests/integration`).
 - Game boundary: `crates/game-api`; the only real adapter is `crates/vodka-adapter`.
 - Research and evidence: RESEARCH.md, COMPATIBILITY.md.

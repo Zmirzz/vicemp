@@ -17,8 +17,8 @@ use std::path::PathBuf;
 
 use vicemp_entities::{Change, InterestGrid, Registry};
 use vicemp_protocol::{
-    EntityKind, Event, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason,
-    SnapshotEntry, TransformState, Vitals, WorldId, leave_reason, password_proof, peek_protocol,
+    EntityKind, Event, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner, PROTOCOL_VERSION, Packet,
+    PlayerId, RefuseReason, SnapshotEntry, TransformState, Vitals, WorldId, leave_reason, password_proof, peek_protocol,
 };
 use vicemp_scripting::{Action, PlayerView, ScriptHost};
 use vicemp_transport::{Connection, TokenBucket};
@@ -26,7 +26,7 @@ use vicemp_transport::{Connection, TokenBucket};
 pub use config::Config;
 
 /// Clients must match the server's major and minor version.
-pub const VERSION: [u16; 3] = [0, 2, 0];
+pub const VERSION: [u16; 3] = [0, 3, 0];
 /// World time is re-sent this often so clocks do not drift.
 pub const WORLD_TIME_EVERY_US: u64 = 30_000_000;
 /// Orphaned entities are offered to nearby players this often.
@@ -646,6 +646,14 @@ impl Server {
                     }
                     Err(e) => tracing::warn!(target: "script", "setWeather: {e}"),
                 },
+                Action::Teleport { id, pos } => match self.teleport(PlayerId(id), pos) {
+                    Ok(()) => tracing::info!(target: "script", player = id, "moved to {:.1} {:.1} {:.1}", pos[0], pos[1], pos[2]),
+                    Err(e) => tracing::warn!(target: "script", player = id, "setPosition: {e}"),
+                },
+                Action::SetHealth { id, health } => match self.set_health(PlayerId(id), health) {
+                    Ok(()) => tracing::info!(target: "script", player = id, "health set to {health}"),
+                    Err(e) => tracing::warn!(target: "script", player = id, "setHealth: {e}"),
+                },
             }
         }
     }
@@ -659,6 +667,33 @@ impl Server {
         }
         self.leave(id, leave_reason::KICKED, now_us);
         true
+    }
+
+    /// Tells a player's client to put its character at `pos` (the frame clients report positions
+    /// in). The server's own copy moves when the client next reports.
+    pub fn teleport(&mut self, id: PlayerId, pos: [f64; 3]) -> Result<(), String> {
+        if pos.iter().any(|v| !v.is_finite() || v.abs() > MAX_COORD) {
+            return Err(format!("position {pos:?} is out of range"));
+        }
+        let p = self.players.get_mut(&id).ok_or_else(|| format!("no player {}", id.0))?;
+        queue(p, &Event::Teleport { pos });
+        Ok(())
+    }
+
+    /// Tells a player's client to set its character's health (0 kills; the client caps it at its
+    /// character's maximum).
+    pub fn set_health(&mut self, id: PlayerId, health: u16) -> Result<(), String> {
+        if health > MAX_HEALTH {
+            return Err(format!("health {health} is above {MAX_HEALTH}"));
+        }
+        let p = self.players.get_mut(&id).ok_or_else(|| format!("no player {}", id.0))?;
+        queue(p, &Event::SetHealth { health });
+        Ok(())
+    }
+
+    /// Where a player's character was last reported.
+    pub fn position(&self, id: PlayerId) -> Option<[f64; 3]> {
+        Some(self.registry.get(self.players.get(&id)?.entity)?.state.pos)
     }
 
     /// Sets the world clock and tells every player.
@@ -681,6 +716,7 @@ impl Server {
     }
 
     /// One line typed at the server console. Built in: `players`, `kick <id> [reason]`,
+    /// `tp <id> <x> <y> <z>` or `tp <id> <to-id>`, `health <id> <value>`,
     /// `start|stop|restart <resource>`, `resources`; anything else goes to the commands resources
     /// registered. Returns the datagrams to send and the lines to print.
     pub fn console(&mut self, line: &str, now_us: u64) -> (Out, Vec<String>) {
@@ -695,8 +731,35 @@ impl Server {
                 }
                 for p in self.players.values() {
                     let health = p.vitals.map_or("-".into(), |v| format!("{}/{}", v.health, v.max));
-                    say.push(format!("{} {} ({}) health {health}", p.id.0, p.name, p.addr));
+                    let at = self.position(p.id).map_or("-".into(), |q| format!("{:.1} {:.1} {:.1}", q[0], q[1], q[2]));
+                    say.push(format!("{} {} ({}) health {health} at {at}", p.id.0, p.name, p.addr));
                 }
+            }
+            ("tp", [id, rest @ ..]) => {
+                let target = match rest {
+                    [to] => to
+                        .parse::<u16>()
+                        .ok()
+                        .and_then(|to| self.position(PlayerId(to)))
+                        .ok_or(format!("no position for player {to}")),
+                    [x, y, z] => match (x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>()) {
+                        (Ok(x), Ok(y), Ok(z)) => Ok([x, y, z]),
+                        _ => Err("tp <id> <x> <y> <z>: numbers please".to_string()),
+                    },
+                    _ => Err("tp <id> <x> <y> <z>, or tp <id> <to-id>".to_string()),
+                };
+                let done = target.and_then(|pos| {
+                    let id = id.parse::<u16>().map_err(|_| format!("no player {id}"))?;
+                    self.teleport(PlayerId(id), pos).map(|()| format!("moving {id} to {:.1} {:.1} {:.1}", pos[0], pos[1], pos[2]))
+                });
+                say.push(done.unwrap_or_else(|e| e));
+            }
+            ("health", [id, value]) => {
+                let done = match (id.parse::<u16>(), value.parse::<u16>()) {
+                    (Ok(id), Ok(h)) => self.set_health(PlayerId(id), h).map(|()| format!("setting {id}'s health to {h}")),
+                    _ => Err("health <id> <value>; 0 kills".to_string()),
+                };
+                say.push(done.unwrap_or_else(|e| e));
             }
             ("kick", [id, reason @ ..]) => match id.parse::<u16>() {
                 Ok(id) if self.kick(PlayerId(id), &reason.join(" "), now_us, &mut out) => say.push(format!("kicked {id}")),
@@ -731,7 +794,10 @@ impl Server {
             _ => {
                 let handled = self.scripts.as_mut().is_some_and(|s| s.command(cmd, args));
                 if !handled {
-                    say.push("commands: players, kick <id> [reason], resources, start|stop|restart <resource>, quit; and those resources add".into());
+                    say.push(
+                        "commands: players, kick <id> [reason], tp <id> <x> <y> <z>|<to-id>, health <id> <value>, resources, start|stop|restart <resource>, quit; and those resources add"
+                            .into(),
+                    );
                 }
             }
         }

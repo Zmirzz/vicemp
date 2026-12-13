@@ -30,6 +30,13 @@
 //! - **Clock and weather**: `SET_CLOCK_TIME(h, m, 0, false)` and `SET_WEATHER_TYPE(hash, true, true,
 //!   false, 0.0, false, true)`, both as the trainer ran them in game.
 //!
+//! - **Server teleport and health**: the local player's ped moved with the same `SET_ENTITY_COORDS`
+//!   call (first flag true, lowered by [`CENTRE_ABOVE_BASE`]): ScriptHook VI's trainer moves the
+//!   player this way in game ("go to X Y Z", direct, and 90 teleports at two a second;
+//!   `docs/TRAINER.md`). It does not wait for the area to load: a far teleport can arrive before
+//!   the ground has streamed in (the trainer's streamed engine teleport is not bound here). Health
+//!   is the same `SET_ENTITY_HEALTH` write as damage, capped at the player's maximum; whether it
+//!   brings a dead player back has not been seen.
 //! - **Actions**: the local player's shooting, melee, running, sprinting, jumping and reloading from
 //!   the getters in `vicemp_scripthook::ACTION_NATIVES` (code position only, never run in game), sent
 //!   as the transform's action flags. Each change is counted and the first of each kind is logged, so
@@ -94,6 +101,9 @@ pub trait PedOps {
     /// The local player's `(health, max)`.
     fn player_health(&mut self) -> Option<(i32, i32)>;
     fn set_player_health(&mut self, health: i32);
+    /// `SET_ENTITY_COORDS` on the local player's ped, as [`PedOps::set_coords`]; `false` when there
+    /// is no player ped.
+    fn set_player_coords(&mut self, base: [f32; 3]) -> bool;
     /// A ped's `(health, max)`.
     fn health(&mut self, e: Ref) -> (i32, i32);
     fn set_health(&mut self, e: Ref, health: i32);
@@ -204,9 +214,15 @@ impl<P: PedOps> GameApi for ShviGame<P> {
             Capability::CreateRemotePlayer,
             Capability::WriteTransform,
             Capability::DestroyEntity,
+            Capability::TeleportLocalPlayer,
         ];
         if f.health {
-            caps.extend([Capability::ReadHealth, Capability::WriteHealth, Capability::DamageLocalPlayer]);
+            caps.extend([
+                Capability::ReadHealth,
+                Capability::WriteHealth,
+                Capability::DamageLocalPlayer,
+                Capability::SetLocalHealth,
+            ]);
         }
         if f.clock {
             caps.push(Capability::SetWorldTime);
@@ -385,6 +401,32 @@ impl<P: PedOps> GameApi for ShviGame<P> {
         Ok(())
     }
 
+    fn teleport_local_player(&mut self, pos: [f64; 3]) -> GameResult<()> {
+        let base = [pos[0] as f32, pos[1] as f32, pos[2] as f32 - CENTRE_ABOVE_BASE];
+        if !finite(base) {
+            return Err(GameError::Failed("position is not finite or too far".into()));
+        }
+        if self.ops.blocked() || !self.ops.set_player_coords(base) {
+            return Err(GameError::NotReady);
+        }
+        Ok(())
+    }
+
+    fn set_local_player_health(&mut self, health: u16) -> GameResult<()> {
+        if !self.ops.features().health {
+            return Err(GameError::Unsupported(Capability::SetLocalHealth));
+        }
+        if self.ops.blocked() {
+            return Err(GameError::NotReady);
+        }
+        let (_, max) = self.ops.player_health().ok_or(GameError::NotReady)?;
+        if max <= 0 {
+            return Err(GameError::NotReady);
+        }
+        self.ops.set_player_health((health as i32).min(max));
+        Ok(())
+    }
+
     fn set_world_time(&mut self, minutes: u16) -> GameResult<()> {
         if !self.ops.features().clock {
             return Err(GameError::Unsupported(Capability::SetWorldTime));
@@ -482,6 +524,12 @@ impl<P: PedOps> GameApi for WithLocal<'_, P> {
     }
     fn damage_local_player(&mut self, amount: u16) -> GameResult<()> {
         self.game.damage_local_player(amount)
+    }
+    fn teleport_local_player(&mut self, pos: [f64; 3]) -> GameResult<()> {
+        self.game.teleport_local_player(pos)
+    }
+    fn set_local_player_health(&mut self, health: u16) -> GameResult<()> {
+        self.game.set_local_player_health(health)
     }
     fn set_world_time(&mut self, minutes: u16) -> GameResult<()> {
         self.game.set_world_time(minutes)
@@ -607,7 +655,8 @@ impl<P: PedOps> Runner<P> {
             let k = self.session.combat;
             let _ = out.send(ToNet::Log(format!(
                 "session: {:?}; rtt {} ms; remote peds {} (created {}, create failed {}, moves {}, turns {}, deleted {}, \
-                 delete failed {}); hits sent {}, damage taken {}, health reports {}, peds remade {}; actions \
+                 delete failed {}); hits sent {}, damage taken {}, health reports {}, peds remade {}; server teleports {}, \
+                 server health sets {}; actions \
                  (shooting, melee, running, sprinting, jumping, reloading) went on {:?} times",
                 self.session.phase(),
                 self.session.rtt_us().map_or("-".to_string(), |r| format!("{:.0}", r as f64 / 1000.0)),
@@ -622,6 +671,8 @@ impl<P: PedOps> Runner<P> {
                 k.damage_taken,
                 k.vitals_sent,
                 k.recreated,
+                k.teleports,
+                k.health_set,
                 c.actions
             )));
         }
@@ -710,6 +761,10 @@ mod tests {
         }
         fn set_player_health(&mut self, health: i32) {
             self.me.0 = health;
+        }
+        fn set_player_coords(&mut self, base: [f32; 3]) -> bool {
+            self.calls.push(format!("move me {base:?}"));
+            self.pos.is_some()
         }
         fn health(&mut self, e: Ref) -> (i32, i32) {
             *self.peds_health.entry(e).or_insert((150, 150))
@@ -800,6 +855,25 @@ mod tests {
         assert_eq!(g.write_transform(h, &at(5.0, 0.0, 5.0)), Err(GameError::InvalidHandle));
         assert_eq!(g.peds(), 0);
         assert_eq!(g.counts.moves, 0);
+    }
+
+    #[test]
+    fn server_teleport_and_health() {
+        let mut g = ShviGame::new(Fake { features: ALL, me: (150, 200), ..Fake::default() });
+        assert_eq!(g.teleport_local_player([1.0, 2.0, 3.0]), Err(GameError::NotReady), "no player ped yet");
+        g.ops.pos = Some([0.0; 3]);
+        g.teleport_local_player([1.0, 2.0, 3.0]).unwrap();
+        assert_eq!(g.ops.calls.last().unwrap(), "move me [1.0, 2.0, 2.0]", "lowered from centre to base");
+        assert!(g.teleport_local_player([f64::NAN, 0.0, 0.0]).is_err());
+        assert!(g.teleport_local_player([1.0e9, 0.0, 0.0]).is_err());
+        g.set_local_player_health(500).unwrap();
+        assert_eq!(g.ops.me.0, 200, "capped at the maximum");
+        g.set_local_player_health(0).unwrap();
+        assert_eq!(g.ops.me.0, 0);
+        assert!(g.capabilities().has(Capability::TeleportLocalPlayer) && g.capabilities().has(Capability::SetLocalHealth));
+        let mut g = ShviGame::new(Fake { me: (150, 200), ..Fake::default() });
+        assert_eq!(g.set_local_player_health(10), Err(GameError::Unsupported(Capability::SetLocalHealth)));
+        assert!(!g.capabilities().has(Capability::SetLocalHealth));
     }
 
     #[test]

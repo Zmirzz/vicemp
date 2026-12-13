@@ -2,7 +2,7 @@
 
 use crate::MAX_NAME;
 use crate::codec::{Error, Reader, Result, Writer};
-use crate::types::{EntityKind, NetId, Owner, PlayerId, TransformState, WorldId};
+use crate::types::{EntityKind, MAX_COORD, NetId, Owner, PlayerId, TransformState, WorldId};
 
 /// Largest encoded event. Any single event fits in an otherwise empty packet
 /// (`MAX_PACKET - HEADER_LEN - reliable-part overhead`), so the reliable channel cannot stall
@@ -77,6 +77,16 @@ pub enum Event {
         by: PlayerId,
         amount: u16,
     },
+    /// s→c: put your own character at `pos` (the position as clients report it in their state).
+    /// Ordered by the server (a script or the console), never by another client.
+    Teleport {
+        pos: [f64; 3],
+    },
+    /// s→c: set your own character's health to `health` (0 kills it). Values above the
+    /// character's maximum are taken as the maximum.
+    SetHealth {
+        health: u16,
+    },
 }
 
 /// Largest health value accepted. Far above what the game uses (200 for a player); it only keeps
@@ -120,6 +130,8 @@ const T_REPORT_VITALS: u16 = 8;
 const T_VITALS: u16 = 9;
 const T_HIT: u16 = 10;
 const T_DAMAGE: u16 = 11;
+const T_TELEPORT: u16 = 12;
+const T_SET_HEALTH: u16 = 13;
 
 impl Event {
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -181,6 +193,14 @@ impl Event {
                 w.u16(by.0);
                 w.u16(*amount);
             }
+            Event::Teleport { pos } => {
+                w.u16(T_TELEPORT);
+                pos.iter().for_each(|v| w.f64(*v));
+            }
+            Event::SetHealth { health } => {
+                w.u16(T_SET_HEALTH);
+                w.u16(*health);
+            }
         }
         if w.buf.len() > MAX_EVENT_LEN {
             return Err(Error::TooBig(w.buf.len()));
@@ -230,6 +250,17 @@ impl Event {
                     amount => Event::Damage { by, amount },
                 }
             }
+            T_TELEPORT => {
+                let pos = [r.f64()?, r.f64()?, r.f64()?];
+                if pos.iter().any(|v| !v.is_finite() || v.abs() > MAX_COORD) {
+                    return Err(Error::BadValue("teleport position out of range"));
+                }
+                Event::Teleport { pos }
+            }
+            T_SET_HEALTH => match r.u16()? {
+                h if h > MAX_HEALTH => return Err(Error::BadValue("health")),
+                health => Event::SetHealth { health },
+            },
             t => return Err(Error::UnknownEvent(t)),
         };
         r.finish()?;
@@ -275,6 +306,9 @@ mod tests {
             Event::Vitals { id: NetId(77), vitals: Vitals { health: 0, max: 200 } },
             Event::Hit { target: NetId(77), amount: 25 },
             Event::Damage { by: PlayerId(2), amount: 25 },
+            Event::Teleport { pos: [-1200.5, 300.25, 18.0] },
+            Event::SetHealth { health: 0 },
+            Event::SetHealth { health: 200 },
         ]
     }
 
@@ -295,6 +329,24 @@ mod tests {
         w.u16(T_HIT);
         w.u32(5);
         w.u16(0);
+        assert!(Event::decode(&w.buf).is_err());
+    }
+
+    #[test]
+    fn rejects_far_teleports_and_absurd_health() {
+        let teleport = |pos: [f64; 3]| {
+            let mut w = Writer::new();
+            w.u16(T_TELEPORT);
+            pos.iter().for_each(|v| w.f64(*v));
+            Event::decode(&w.buf)
+        };
+        assert!(teleport([0.0, 0.0, MAX_COORD + 1.0]).is_err());
+        assert!(teleport([f64::NAN, 0.0, 0.0]).is_err());
+        assert!(teleport([f64::INFINITY, 0.0, 0.0]).is_err());
+        assert!(teleport([MAX_COORD, -MAX_COORD, 0.0]).is_ok());
+        let mut w = Writer::new();
+        w.u16(T_SET_HEALTH);
+        w.u16(MAX_HEALTH + 1);
         assert!(Event::decode(&w.buf).is_err());
     }
 

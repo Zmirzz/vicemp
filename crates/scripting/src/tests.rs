@@ -40,6 +40,30 @@ fn a_hit_stands_unless_a_handler_returns_false() {
 }
 
 #[test]
+fn teleport_and_health_actions() {
+    let mut h = host();
+    h.start(
+        "admin",
+        r#"
+        vicemp.command("tp", function(id, x, y, z) vicemp.setPosition(tonumber(id), tonumber(x), tonumber(y), tonumber(z)) end)
+        vicemp.command("slay", function(id) vicemp.setHealth(tonumber(id), 0) end)
+        vicemp.command("nan", function() vicemp.setPosition(1, 0/0, 0, 0) end)
+        vicemp.command("huge", function() vicemp.setHealth(1, 70000) end)
+        "#,
+    )
+    .unwrap();
+    let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(h.command("tp", &words(&["2", "10.5", "-20", "30"])));
+    assert!(h.command("slay", &words(&["2"])));
+    assert!(h.command("nan", &[]));
+    assert!(h.command("huge", &[]));
+    assert_eq!(h.take_actions(), [Action::Teleport { id: 2, pos: [10.5, -20.0, 30.0] }, Action::SetHealth { id: 2, health: 0 }]);
+    let log = h.take_log();
+    assert_eq!(log.len(), 2, "both bad calls are script errors: {log:?}");
+    assert!(log[0].contains("finite"), "{log:?}");
+}
+
+#[test]
 fn actions_are_queued_and_checked() {
     let mut h = host();
     h.start(

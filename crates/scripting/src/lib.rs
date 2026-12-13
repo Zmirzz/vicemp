@@ -53,6 +53,16 @@ pub enum Action {
     SetWeather {
         weather: String,
     },
+    /// Put a player's character at `pos` (metres, as [`PlayerView::pos`] reports positions).
+    Teleport {
+        id: u16,
+        pos: [f64; 3],
+    },
+    /// Set a player's character's health; 0 kills it.
+    SetHealth {
+        id: u16,
+        health: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -451,6 +461,23 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
         "setWeather",
         lua.create_function(|lua, weather: String| {
             shared(lua).actions.borrow_mut().push(Action::SetWeather { weather: text(&weather) });
+            Ok(())
+        })?,
+    )?;
+    t.set(
+        "setPosition",
+        lua.create_function(|lua, (id, x, y, z): (u16, f64, f64, f64)| {
+            if ![x, y, z].iter().all(|v| v.is_finite()) {
+                return Err(mlua::Error::runtime("setPosition(id, x, y, z) takes finite numbers"));
+            }
+            shared(lua).actions.borrow_mut().push(Action::Teleport { id, pos: [x, y, z] });
+            Ok(())
+        })?,
+    )?;
+    t.set(
+        "setHealth",
+        lua.create_function(|lua, (id, health): (u16, u16)| {
+            shared(lua).actions.borrow_mut().push(Action::SetHealth { id, health });
             Ok(())
         })?,
     )?;

@@ -93,6 +93,10 @@ pub struct CombatCounts {
     pub vitals_sent: u32,
     /// Remote characters recreated after dying here while alive for their owner.
     pub recreated: u32,
+    /// Server teleports this game applied.
+    pub teleports: u32,
+    /// Server health changes this game applied.
+    pub health_set: u32,
 }
 
 pub struct ClientSession {
@@ -116,6 +120,10 @@ pub struct ClientSession {
     pending_destroy: Vec<GameHandle>,
     /// Damage the server told us to apply to the local player.
     pending_damage: Vec<(PlayerId, u16)>,
+    /// The newest server teleport and health order not yet applied (retried while the game is
+    /// not ready).
+    pending_teleport: Option<[f64; 3]>,
+    pending_health: Option<u16>,
     reported_vitals: Option<Vitals>,
     last_vitals_us: Option<u64>,
     pub combat: CombatCounts,
@@ -144,6 +152,8 @@ impl ClientSession {
             world_dirty: false,
             pending_destroy: Vec::new(),
             pending_damage: Vec::new(),
+            pending_teleport: None,
+            pending_health: None,
             reported_vitals: None,
             last_vitals_us: None,
             combat: CombatCounts::default(),
@@ -340,6 +350,8 @@ impl ClientSession {
                 }
             }
             Event::Damage { by, amount } => self.pending_damage.push((by, amount)),
+            Event::Teleport { pos } => self.pending_teleport = Some(pos),
+            Event::SetHealth { health } => self.pending_health = Some(health),
             // Client-to-server events: never from the server.
             Event::ReportVitals { .. } | Event::Hit { .. } => {}
         }
@@ -407,6 +419,7 @@ impl ClientSession {
             self.send_event(&Event::Hit { target, amount });
         }
         self.apply_damage(game);
+        self.apply_orders(game);
         self.report_vitals(now_us, game);
         if !sent_something && self.conn.has_pending_events() {
             self.push(&mut out, Message::Events);
@@ -455,6 +468,47 @@ impl ClientSession {
                 }
                 Err(GameError::Unsupported(c)) => self.report_once(c, "damage from other players is not applied"),
                 Err(e) => self.log.push(format!("damage from player {} not applied: {e}", by.0)),
+            }
+        }
+    }
+
+    /// Applies the server's teleport and health orders. One that the game cannot take yet stays
+    /// pending; any other failure drops it with a log line.
+    fn apply_orders<G: GameApi>(&mut self, game: &mut G) {
+        if let Some(pos) = self.pending_teleport {
+            match game.teleport_local_player(pos) {
+                Ok(()) => {
+                    self.combat.teleports += 1;
+                    self.log.push(format!("the server moved us to {:.1} {:.1} {:.1}", pos[0], pos[1], pos[2]));
+                    self.pending_teleport = None;
+                }
+                Err(GameError::NotReady) => {}
+                Err(GameError::Unsupported(c)) => {
+                    self.report_once(c, "the server cannot move this player");
+                    self.pending_teleport = None;
+                }
+                Err(e) => {
+                    self.log.push(format!("a server teleport was not applied: {e}"));
+                    self.pending_teleport = None;
+                }
+            }
+        }
+        if let Some(health) = self.pending_health {
+            match game.set_local_player_health(health) {
+                Ok(()) => {
+                    self.combat.health_set += 1;
+                    self.log.push(format!("the server set our health to {health}"));
+                    self.pending_health = None;
+                }
+                Err(GameError::NotReady) => {}
+                Err(GameError::Unsupported(c)) => {
+                    self.report_once(c, "the server cannot set this player's health");
+                    self.pending_health = None;
+                }
+                Err(e) => {
+                    self.log.push(format!("a server health change was not applied: {e}"));
+                    self.pending_health = None;
+                }
             }
         }
     }

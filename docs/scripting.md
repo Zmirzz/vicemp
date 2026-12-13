@@ -23,7 +23,9 @@ resources/
 Names are 1-64 letters, digits, `-` and `_`. `[resources] start` lists those started with the
 server, in order. A resource that fails to start is logged and skipped; the server runs on.
 
-Console commands: `resources`, `start <name>`, `restart <name>`, `stop <name>`. Stopping a resource
+Console commands: `resources`, `start <name>`, `restart <name>`, `stop <name>`; for players
+`players` (ids, health, positions), `kick <id> [reason]`, `tp <id> <x> <y> <z>`, `tp <id> <to-id>`
+and `health <id> <value>` (0 kills). Stopping a resource
 removes its event handlers, commands and timers.
 
 ## Limits and sandbox
@@ -66,6 +68,12 @@ Actions take effect right after the script returns.
 
 - `vicemp.kick(id, reason)`: disconnects the player (the reason is logged on the server).
 - `vicemp.setTime(hours, minutes)`: the time of day for everyone.
+- `vicemp.setPosition(id, x, y, z)`: moves the player's character there (positions as
+  `vicemp.player` reports them). The game does not wait for the area to load, so a far move can
+  arrive before the ground has.
+- `vicemp.setHealth(id, health)`: sets the character's health, capped at its maximum; 0 kills
+  (a `playerDeath` follows). Whether a dead character can be brought back this way is not known
+  yet: the player's game logs it if not.
 - `vicemp.setWeather(name)`: a weather name (`"SUNNY"`, `"THUNDERSTORM"`, ...) or `"0x..."` hash
   for everyone, as `world.weather` takes it; `""` leaves each game's own weather. Names are those in
   ScriptHook VI's weather list (`WEATHER_NAMES` in `apps/server/src/config.rs`), any case; an

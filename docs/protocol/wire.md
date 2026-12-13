@@ -1,4 +1,4 @@
-# ViceMP wire protocol, version 2
+# ViceMP wire protocol, version 3
 
 Status: **draft, unstable**. The protocol changes freely until the first tagged release; after that
 any incompatible change bumps `PROTOCOL_VERSION`. Source of truth: `crates/protocol`. If this
@@ -107,10 +107,12 @@ Each event starts with a `u16` type.
 | 9    | Vitals        | s→c. `u32 net_id (≠0)`, `Vitals`: a player character's health as its owner reported it     |
 | 10   | Hit           | c→s. `u32 target net_id (≠0)`, `u16 amount (≠0)`: the sender's game saw the target lose it |
 | 11   | Damage        | s→c. `u16 by player (≠0)`, `u16 amount (≠0)`: apply this damage to your own character      |
+| 12   | Teleport      | s→c. `f64×3 pos`, each finite and within ±`MAX_COORD`: put your own character there         |
+| 13   | SetHealth     | s→c. `u16 health (≤ 10000)`: set your own character's health; 0 kills, above max is max    |
 
 `Vitals` is `u16 health`, `u16 max` with `1 ≤ max ≤ 10000` and `health ≤ max`; health 0 is dead.
 
-Events 1–7 and 9, 11 go server to client; 8 and 10 go client to server. A peer drops an event
+Events 1–7, 9 and 11–13 go server to client; 8 and 10 go client to server. A peer drops an event
 meant for the other direction. A Hit is a claim: the server forwards it as Damage only after
 the checks in the next paragraph, so a client can never set another player's health directly.
 
@@ -120,12 +122,20 @@ within `combat.max_range` metres of A's character; T's owner last reported healt
 A's character is not dead; `amount ≤ combat.max_damage_per_hit`; and A is within
 `combat.max_hits_per_second`. Rejected hits are counted and logged, never answered.
 
+Teleport and SetHealth come only from the server's own decisions (a script or the operator at
+the console), never forwarded from a client. Teleport `pos` is in the same frame clients report
+their character's position in, so a position read from the server's state can be sent back as
+is. A client applies the newest of each kind once its game can (one pending each; a newer one
+replaces it).
+
 - `owner`: 0 = server, otherwise a player id.
 - `kind`: 1 Player (a player's character), 2 Vehicle, 3 Object.
 - `model`: opaque to the network layer; only a game adapter can interpret it.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
-Version history: 2 added events 8–11 (health and damage) and the action flags; 1 was the first.
+Version history: 3 added events 12–13 (server teleport and health); 2 added events 8–11
+(health and damage) and the action flags; 1 was the first. This file was `wire-v2.md` before
+version 3.
 
 ## Join handshake
 

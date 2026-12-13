@@ -105,5 +105,5 @@ without the launcher, what `vodka.exe config` shows.
 ## Commits and reviews
 
 Small commits, one concern each, with a message that says why. Architectural decisions go in
-ARCHITECTURE.md §1 with their reason. Protocol changes update `docs/protocol/wire-v2.md` in the
+ARCHITECTURE.md §1 with their reason. Protocol changes update `docs/protocol/wire.md` in the
 same commit.

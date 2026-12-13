@@ -25,6 +25,7 @@ with a reproducible test and a recorded result. Nothing game-side is verified ye
 | GameThreadTick | no | `look_pull` (RVA 0xE4E3D0) is hooked by Vodka by default (RESEARCH.md §3.2); pad-input site 0x01BAE8B0 unverified |
 | ReadLocalPlayer, CreateRemotePlayer, WriteTransform, DestroyEntity, ReadHealth, WriteHealth, DamageLocalPlayer | in the ScriptHook VI session experiment only (`apps/client/src/session.rs`) | Two-player session with combat, 2026-12-13 (§5): position, create, move, health and damage seen working; facing set but not checked |
 | SetWorldTime, SetWeather | in the session experiment, when bound | Natives run in game by ScriptHook VI's trainer; not yet seen through ViceMP |
+| TeleportLocalPlayer, SetLocalHealth | in the session experiment (health: when bound) | `SET_ENTITY_COORDS` on the player and `SET_ENTITY_HEALTH` ran in game for ScriptHook VI's trainer (teleports, heal, kill); not yet seen through ViceMP. A far teleport does not wait for the area to load; reviving a dead player this way is untested |
 | everything else (vehicles, objects, animations, weapons, …) | no | Nothing verified |
 
 `VodkaAdapter` itself still reports only DetectBuild; the rest is the opt-in session experiment's

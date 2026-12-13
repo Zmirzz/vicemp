@@ -521,6 +521,16 @@ mod shvi_entry {
                 n.set_entity_health(me, health);
             }
         }
+        fn set_player_coords(&mut self, base: [f32; 3]) -> bool {
+            let n = self.fiber.natives();
+            match n.player_ped() {
+                Some(me) => {
+                    n.set_entity_coords(me, base);
+                    true
+                }
+                None => false,
+            }
+        }
         fn health(&mut self, e: Ref) -> (i32, i32) {
             let n = self.fiber.natives();
             (n.entity_health(eref(e)), n.entity_max_health(eref(e)))
