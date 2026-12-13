@@ -6,6 +6,7 @@ members = [
     "crates/entities",
     "crates/game-api",
     "crates/game-api-mock",
+    "crates/vodka-adapter",
 ]
 
 [workspace.package]
