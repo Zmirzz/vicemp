@@ -67,7 +67,9 @@ Actions take effect right after the script returns.
 - `vicemp.kick(id, reason)`: disconnects the player (the reason is logged on the server).
 - `vicemp.setTime(hours, minutes)`: the time of day for everyone.
 - `vicemp.setWeather(name)`: a weather name (`"SUNNY"`, `"THUNDERSTORM"`, ...) or `"0x..."` hash
-  for everyone, as `world.weather` takes it; `""` leaves each game's own weather.
+  for everyone, as `world.weather` takes it; `""` leaves each game's own weather. Names are those in
+  ScriptHook VI's weather list (`WEATHER_NAMES` in `apps/server/src/config.rs`), any case; an
+  unknown name is logged and ignored.
 
 ### Timers and commands
 

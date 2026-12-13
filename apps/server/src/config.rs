@@ -220,11 +220,43 @@ pub fn weather_hash(text: &str) -> Result<u32, String> {
     if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         return u32::from_str_radix(hex, 16).map_err(|_| format!("world.weather {t:?} is not a hex hash"));
     }
-    if !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(format!("world.weather {t:?} is not a weather name"));
+    match WEATHER_NAMES.iter().find(|n| n.eq_ignore_ascii_case(t)) {
+        Some(name) => Ok(joaat(name)),
+        None => {
+            Err(format!("world.weather {t:?} is not a known weather name (one of {}, or a 0x hash)", WEATHER_NAMES.join(", ")))
+        }
     }
-    Ok(joaat(t))
 }
+
+/// The weather names in ScriptHook VI's `kWeatherList` (`samples/trainer/trainer_models.inc`,
+/// commit 013488cf5df54dd37fa4eea86fb6bb32750ad223). Only these are taken by name, so a typo is an
+/// error here and never an unknown hash sent to every game.
+pub const WEATHER_NAMES: [&str; 24] = [
+    "AM_Clear",
+    "SUNNY",
+    "AM_Sunny",
+    "FOG",
+    "AM_VeryFoggy",
+    "AM_HighPressure_Su",
+    "AM_Fog",
+    "OVERCAST",
+    "HURRICANE",
+    "AM_Clear_Au",
+    "AM_Mixed",
+    "AM_Hurricane",
+    "AM_Overcast",
+    "THUNDERSTORM",
+    "HIGHPRESSURE",
+    "MISTY",
+    "CLOUDS",
+    "OVERCASTDARK",
+    "DRIZZLE",
+    "RAIN",
+    "THUNDER",
+    "SHOWER",
+    "HAIL",
+    "SandStorm",
+];
 
 fn joaat(s: &str) -> u32 {
     let mut h: u32 = 0;
@@ -252,6 +284,17 @@ mod tests {
         assert_eq!(weather_hash(""), Ok(0));
         assert_eq!(weather_hash("0x614A1F91"), Ok(0x614A_1F91));
         assert!(weather_hash("sun ny").is_err());
+        assert!(weather_hash("NOPE").is_err(), "an unknown name is not hashed and sent");
+        assert_eq!(weather_hash("thunderstorm"), Ok(0x7C1C_4A13), "names are case-insensitive");
+        // Every hash in kWeatherList, in its order (trainer_models.inc lines 1477-1500).
+        let cited: [u32; 24] = [
+            0xCF3A0F21, 0x614A1F91, 0x57F53C65, 0xD61BDE01, 0x6563BA05, 0xF1444588, 0x9033FF87, 0xBB898D2D, 0x320D0951,
+            0xA0730CC0, 0xE606165B, 0x03653F47, 0x5EBC0DF0, 0x7C1C4A13, 0xF5A87B65, 0x5974E8E5, 0x30FDAF5C, 0x19D4F1D9,
+            0x995C7F44, 0x54A69840, 0xB677829F, 0xE72679D5, 0x75A9E268, 0xB17F6111,
+        ];
+        for (name, hash) in WEATHER_NAMES.iter().zip(cited) {
+            assert_eq!(weather_hash(name), Ok(hash), "{name}");
+        }
         assert!(weather_hash("0xZZ").is_err());
     }
 

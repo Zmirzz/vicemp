@@ -635,9 +635,15 @@ impl Server {
                         tracing::warn!(target: "script", player = id, "kick: no such player");
                     }
                 }
-                Action::SetTime { minutes } => self.set_world_time(minutes, now_us),
+                Action::SetTime { minutes } => {
+                    tracing::info!(target: "script", "time set to {:02}:{:02}", minutes / 60 % 24, minutes % 60);
+                    self.set_world_time(minutes, now_us)
+                }
                 Action::SetWeather { weather } => match config::weather_hash(&weather) {
-                    Ok(hash) => self.set_weather(hash),
+                    Ok(hash) => {
+                        tracing::info!(target: "script", "weather set to {weather:?} ({hash:#010x})");
+                        self.set_weather(hash)
+                    }
                     Err(e) => tracing::warn!(target: "script", "setWeather: {e}"),
                 },
             }

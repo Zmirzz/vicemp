@@ -25,8 +25,9 @@ max_visible_entities = 128
 [world]
 time = "12:00"
 ms_per_minute = 2000
-# A weather name (SUNNY, OVERCAST, FOG, RAIN, THUNDERSTORM, HURRICANE, ...) or its hash as
-# "0x...". Empty leaves each player's own weather.
+# A weather name (SUNNY, OVERCAST, FOG, RAIN, THUNDERSTORM, HURRICANE, ...; the full list is
+# WEATHER_NAMES in apps/server/src/config.rs) or its hash as "0x...". Empty leaves each
+# player's own weather.
 weather = ""
 max_entities = 4096
 
