@@ -245,3 +245,42 @@ Read 2026-12-13 in ScriptHook VI at `013488cf5df54dd37fa4eea86fb6bb32750ad223` a
   vehicles, frame generation) still work. Then a counting-only ViceMP plugin logs ticks per second
   and its thread id for 60 s.
 
+## 10. Remote players through ScriptHook VI (Phase 2 step 5, read only)
+
+Read 2026-12-13 in ScriptHook VI `013488cf5df54dd37fa4eea86fb6bb32750ad223`: `sdk/include/shvi/shvi.h`
+(ABI 1.10-1.14) and `docs/TRAINER.md` §3 ("Checked in the running game", 2026-11-25 and
+2026-12-06) and §5. Its runs were under another layer ("under the emulator at 17 to 28 frames a
+second"), not Vodka. Nothing here has been tried by ViceMP.
+
+- **[fact] Creating a ped**: `ped_create` (ABI 1.12) takes the 64-bit model key (low 64 bits of
+  MurmurHash3 x64_128, seed 0, of the lowercase model name), a position and a heading in
+  **radians**, and waits until the ped exists. It works **only in a script fiber**
+  (`script_register`), not in a tick callback. `SHVI_E_NOT_READY` means no owner tick came within
+  the timeout. A timed-out request stays pinned on purpose. ScriptHook VI records ped creation as
+  solved in game after fixing a weakly held task and truncated 32-bit models (§5, 2026-11-26).
+- **[fact] Ownership**: some natives act for "the running script". `DELETE_PED` deletes only what
+  the calling script owns; ScriptHook VI's trainer runs it on an owner tick (`script_owner_tick`,
+  ABI 1.10) after `SET_ENTITY_AS_MISSION_ENTITY` ("19 of 19 vehicles gone"). A remote player's ped
+  must therefore be created and deleted on owner ticks, and marked as a mission entity.
+- **[fact] Moving with `SET_ENTITY_COORDS`** has two recorded hazards: (1) it waits without limit
+  for the entity's update jobs, which on a plugin tick stalled the thread until the game's watchdog
+  ended the game (about one teleport in fifty; ScriptHook VI's core now bounds that wait, its log
+  line `entity update job wait bounded on plugin ticks: yes` appeared in our runs); (2) with its
+  first flag false it ends the ped's tasks on each call, and repeated quickly it faulted in the
+  game's task teardown. Every move must pass the first flag true. Moving a remote ped at network
+  rate is exactly "repeated `SET_ENTITY_COORDS`", so it needs its own experiment (rate, duration,
+  watchdog) before anything relies on it.
+- **[fact] Faults**: a native that faults holds the game's native lock, after which every native
+  hangs; ScriptHook VI releases it when it has found the lock. **In both our Vodka runs it logged
+  `native lock not identified ... a native that faults can hang the game`.** So under Vodka a faulting
+  native would hang, not recover. ViceMP's experiments therefore use only natives ScriptHook VI
+  records as working in game, one new native at a time.
+- **[fact] Entity lists**: `world_get_all` created a new script reference per entity until the pool
+  of 1,850 ran out and the game stopped; the core now reuses references and keeps a quarter free.
+  ViceMP should not walk entity lists every tick.
+- **Plan [open]**, one experiment each, recorded before the next: (a) read the local player
+  (`-ReadPlayer`, built); (b) create one ped near the player from a script fiber on an owner tick,
+  log its reference, leave it; (c) delete it on an owner tick; (d) move it with
+  `SET_ENTITY_COORDS` (first flag true) at a low rate, then at the network rate, watching for the
+  watchdog and task faults; (e) only then drive it from a second client.
+

@@ -45,7 +45,9 @@ multiplayer without an isolated data folder.
    delete it. Each becomes a `Capability` only with a reproducible test. **Built, not run**: the
    opt-in experiment `vodka-test.cmd -ReadPlayer` reads `PLAYER_PED_ID`, `GET_ENTITY_COORDS` and
    `GET_ENTITY_ROTATION` every 30th tick (after the first 600) and logs them raw. Rotation units
-   and axis order on GTA VI are unverified, so no quaternion and no `ReadLocalPlayer` yet.
+   and axis order on GTA VI are unverified, so no quaternion and no `ReadLocalPlayer` yet. The rest
+   of step 5 is planned in RESEARCH.md §10 (fibers and owner ticks for create and delete, the
+   recorded `SET_ENTITY_COORDS` hazards, no native-lock recovery under Vodka).
 
 Acceptance: the plugin loads under Vodka; two real clients on two machines see each other;
 position and rotation sync; disconnecting removes the remote player; a client on another
