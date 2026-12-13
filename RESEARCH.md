@@ -284,3 +284,31 @@ second"), not Vodka. Nothing here has been tried by ViceMP.
   `SET_ENTITY_COORDS` (first flag true) at a low rate, then at the network rate, watching for the
   watchdog and task faults; (e) only then drive it from a second client.
 
+
+
+## 11. AmericasM (another multiplayer project for this build; read only)
+
+Read 2026-12-13 in [Vonsek/AmericasM](https://github.com/Vonsek/AmericasM) at `b48d94df286860b95490c675bc740f18f02b40ed`
+(AGPL-3.0; ViceMP is GPL-3.0, so nothing is copied). It is a Rust client plugin (`americasm.asi`), a server
+and Lua/JS/WASM scripting, with gameplay resources ViceMP does not add (economy, jobs, inventory). Its client
+does **not** use ScriptHook VI: it finds engine functions by byte pattern (`americasm-signatures.toml`, 56
+patterns) and calls them directly. Its `docs/game/engine-facts.md` marks each fact "game test" or "static".
+Nothing below has been tried by ViceMP.
+
+- **[claimed, game test] Two games on one PC.** Its remote-avatar facts were found with "two games on one PC"
+  (`docs/game/engine-facts.md`, "Peds: drawn or not"), and its 1.0.0 notes say multiplayer was tested with
+  "several players on one PC" with added lag (`docs/PATCH_NOTES_1.0.0.md`). If that holds under ViceMP's
+  launcher, the two-client test (Phase 2 acceptance) can start on one machine, each copy with its own
+  portable data folder; it is not a substitute for a test between two machines.
+- **[claimed, game test] Model keys.** The same formula as ScriptHook VI (low 64 bits of MurmurHash3_x64_128,
+  seed 0, of the lowercase name), matched against a live model pool; it lists `sultan` =
+  `0x17E47FD641C94862`, `tempesta` = `0xC5DFEB180225A12A`, `coquette4` = `0x96F79E5E3405B7E9`.
+- **[claimed, game test] Invisible peds.** A ped created before the world around it has streamed in, or with a
+  model the game never draws, can stay invisible; one of the two player models on this build is never drawn.
+  Their fix is to create it again. Relevant when ViceMP creates peds at join time.
+- **[claimed] Moving remote peds** goes through engine functions it resolves by pattern (`entity_set_position`,
+  `ped_teleport`, `ped_set_heading` in `americasm-signatures.toml`), with interpolation and a hard snap only
+  beyond 15 m (`crates/americasm-client-asi/src/world_sync.rs`). This is an alternative to
+  `SET_ENTITY_COORDS` (§10 hazards), but it needs pattern scanning and direct engine calls (ScriptHook VI
+  ABI 1.14 `game_find`/`game_call` offer both). ViceMP would have to find and check each function itself
+  before relying on it (AGENTS.md rule 1).

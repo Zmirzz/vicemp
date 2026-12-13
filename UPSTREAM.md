@@ -59,7 +59,8 @@ These are recorded in `crates/game-api/src/builds.rs` and `RESEARCH.md`.
 ## References only (no code, no data)
 
 open.mp `2b4a69dd`, mtasa-blue `c68c079a`, FiveM `38533233` (whose licence forbids reuse),
-4PlayersCoop `2c2bd785`, larpcity/larp `302350cd`.
+4PlayersCoop `2c2bd785`, larpcity/larp `302350cd`, AmericasM `b48d94df` (AGPL-3.0: read for
+facts only, cited in RESEARCH.md §11; none of its code, patterns or offsets are used).
 
 ## Rules for adding upstream code
 
