@@ -18,7 +18,7 @@ Every statement is tagged:
 | [VIper](https://github.com/viper-community/viper) | `b871b44ae27c0c0a2e2ed24bb65849f8659314b4` | GPL-3.0 | Patch/mod framework; address tables for 1.0.2.1 |
 | [4PlayersCoop](https://github.com/vyksav/4PlayersCoop) | `2c2bd7859545a77c7e98bce680e3b4d2c3814ff0` | GPL-3.0 | Prior art: local split-screen co-op |
 | larpcity/larp | `302350cd7dea845752222380a78b88a216c17ff6` | GPL-3.0-or-later | Vodka's upstream |
-| ScriptHook VI | `013488cf5df54dd37fa4eea86fb6bb32750ad223` | see repo | Native-call host used by 4PlayersCoop |
+| [ScriptHook VI](https://github.com/modpapi/scripthook-vi) | `013488cf5df54dd37fa4eea86fb6bb32750ad223` | GPL-3.0 (`LICENSE`) | Native-call host used by 4PlayersCoop; candidate tick and native host (§9) |
 | open.mp | `2b4a69dd606dc2f93e98b0f1ffe8801cc01633f5` | MPL-2.0 | Architecture reference only (no code taken) |
 | mtasa-blue | `c68c079a951994ef12bd9a5cbed20f010805a15a` | GPL-3.0 | Architecture reference only |
 | FiveM | `385332334a38ad3e912d4f445cf2b16f31ef8958` | custom (FiveM licence) | Architecture reference only; no code may be taken |
@@ -68,8 +68,9 @@ Not used: any leaked source, game files, SDK binaries or keys.
   must not use `look_pull` without coordinating with Vodka.
 - **[fact]** Vodka contains no reference to VIper's `CHEAT_PROCESS_PAD_INPUT`
   (RVA 0x01BAE8B0, `viper-layout/src/game.rs:38`), the site ReVIvedMP's `dedicated.rs` hooks.
-  That makes it a candidate tick site, **[open]** until shown to run once per frame on the game
-  thread under Vodka.
+  It runs once per frame but **not on one thread**: ReVIvedMP's `client/src/game/dedicated.rs:325`
+  records it running on whichever worker is free, so world changes from it are unsafe. Not
+  used (§9).
 
 ### 3.3 Networking
 
@@ -150,9 +151,7 @@ verified capabilities only is incompatible with importing 8000 lines of unverifi
   `scripthook_host.rs`), ScriptHook VI (`modpapi/scripthook-vi`) and a NativeDB JSON
   (CC BY 4.0). Natives are called by name with runtime `has()` checks.
 - **[fact]** Not drop-in under Vodka: the host patch targets LarpCity, not Vodka.
-- **[open]** Whether a native-call host can be loaded as a Vodka plugin without a host patch.
-  That would give ViceMP a name-based, checkable game API. It is the most promising route to
-  verified capabilities and is the first Phase 2 investigation.
+- ScriptHook VI itself loads under Vodka without a host patch, by its own account (§9).
 
 ## 6. VIper
 
@@ -176,13 +175,67 @@ verified capabilities only is incompatible with importing 8000 lines of unverifi
 
 | Requirement | Status |
 |-------------|--------|
-| Plugin loads under Vodka | **[fact]** mechanism exists (§3.1); ViceMP's `vicemp.dll` not yet run under it |
+| Plugin loads under Vodka | **[fact]** run in the game (COMPATIBILITY.md §5) |
 | Identify build without game access | **[fact]** implemented from image name + PE header |
 | Plugin networking | **[assumption]** §3.3 |
-| Game-thread tick | **[open]** §3.2; `look_pull` conflicts, pad-input site unproven |
+| Game-thread tick | **[open]** candidate found (§9): ScriptHook VI's tick; not yet run under Vodka |
 | Read local player position | **[open]** needs a verified accessor (native host or address table) |
 | Create/move a remote ped | **[open]**; ReVIvedMP's records show it is hard (A107, A126) |
 | Server, protocol, sync logic | **[fact]** built and tested with simulated clients (not proof of the game side) |
 
 Conclusion: the network platform is feasible and built. The game side is not yet shown to be
 feasible by this project; Phase 2 exists to show it, step by step, on real hardware.
+
+## 9. Game-thread tick (Phase 2 step 3)
+
+Read 2026-12-13 in ScriptHook VI at `013488cf5df54dd37fa4eea86fb6bb32750ad223` and Vodka at
+`ad61e45734ef790fe2de3f16e425eb566e48fc2d`. Nothing here has run under Vodka yet.
+
+- **[fact]** Vodka offers no mod API and no hook chaining: its hooks check the prologue and
+  refuse when it differs (`larp_loader::callhook::hook_entry`). A ViceMP hook on any site Vodka
+  patches would make Vodka silently drop one of its own features. So ViceMP must hook nothing
+  Vodka hooks, and the sites already examined fail: `look_pull` is Vodka's (§3.2), and the
+  pad-input site runs on worker threads (§3.2).
+- **[fact]** ScriptHook VI's tick is **after the outermost `script_call`** (`0x143DE1F10`,
+  vtable slot 17; `src/games/gta6/gta6_profile.cpp:1421-1427`, `vi_script.h:565-597`). Its own
+  note: `script_mgr_update` (`0x1429DFAF0`, still named as the tick in its docs) is a skeleton
+  init function that never runs per frame (`gta6_profile.cpp:1422`).
+- **[fact]** Scripts call `script_call` from **several worker threads**, many times a frame.
+  ScriptHook VI makes one tick of it with `TickGate` (`gta6_mode.h:58-95`): at least 15 ms apart,
+  pinned to one thread, moving to another only after the pinned one has been quiet for 250 ms. It
+  then enters the script thread's context (`ScopedScriptThread`) before plugins run
+  (`gta6_profile.cpp:1817-1845`). Its README records the tick, worker pinning and native calls
+  as verified in game under the VIctory-based layer, not under Vodka.
+- **[fact]** It hooks with MinHook: `script_call`, a job-wait function, script program link,
+  HUD text functions, DXGI present (overlay), and a `WndProc` subclass. A static cross-check of
+  all 115 title addresses named in `src/games/gta6/` against every hex constant in Vodka's
+  `crates/` and `apps/` found none within 0x40 bytes of a Vodka hook or patch, and no Vodka
+  constant at all in `0x3DE0000..0x3DE4000` (around `script_call`). The one shared address,
+  `0x4DD7540`, is a function both only call (Vodka `larp-loader/src/vehicle_notch.rs:31`).
+  **[assumption]** This is a static check: signature-resolved targets without a named address,
+  and the DXGI and window hooks, can still meet Vodka at run time.
+- **[fact]** Plugin ABI (`sdk/include/shvi/shvi.h`, `docs/ARCHITECTURE.md` §D): plain C,
+  append-only, versioned. A plugin is an `.asi` in `<mods>\shvi\plugins\` exporting
+  `shvi_plugin_load(const shvi_api*)`. ABI 1.1 adds `tick_register`; natives are called by name
+  only inside ticks or script fibers on the game thread, and the host refuses (and logs) calls
+  from anywhere else. Tick callbacks run under an SEH guard that drops a faulting callback.
+- **[fact]** Its README says it loads under Vodka with no host patch, from the `mods` folder
+  (`<mods>\ScriptHookVI.dll` plus `<mods>\shvi\`). Under `scripts/vodka-test.cmd` that folder
+  is `portable\mods`, so it stays inside ViceMP's own setup.
+- **[fact]** It has an online guard: natives are refused once the game mode is not story mode
+  (`joaat("Story000")`). ViceMP runs inside story mode, so this is a constraint, not a blocker.
+- **[fact]** Build: ScriptHook VI's profile is for TimeDateStamp 1794606036 (0x6AF783D4), the
+  build ViceMP supports (§2).
+- **Proposal [open, needs a decision]**: ViceMP does not hook the tick itself. Its game side
+  becomes a ScriptHook VI plugin: `tick_register` for the frame tick, natives by name, bound
+  through ScriptHook VI's handler-id check, for capabilities (step 4). This avoids a second hook on
+  `script_call` (which would conflict with any player who also runs ScriptHook VI), reuses an
+  in-game-verified thread pinning, and is GPL-compatible (ViceMP is GPL-3.0-or-later).
+  ViceMP would not redistribute ScriptHook VI; the player installs it into ViceMP's portable
+  `mods` folder.
+- **Experiment before any code depends on it [open]**: under `scripts/vodka-test.cmd`, with
+  ScriptHook VI (no plugins) in `portable\mods`, check `shvi.log` for `(mods-folder start)`,
+  `first tick` and the `script_call ... per tick` line, and check Vodka's own features (mouse aim,
+  vehicles, frame generation) still work. Then a counting-only ViceMP plugin logs ticks per second
+  and its thread id for 60 s.
+

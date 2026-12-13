@@ -33,6 +33,9 @@ multiplayer without an isolated data folder.
    PC** (a non-loopback address of the same machine, 2026-12-13); another machine still to do.
 3. Find a game-thread tick that does not conflict with Vodka (§3.2): either a site Vodka does
    not hook, verified once-per-frame, or a hook-chaining agreement with Vodka upstream.
+   **Researched 2026-12-13** (RESEARCH.md §9): Vodka has no chaining; the candidate is ScriptHook
+   VI's tick after the outermost `script_call`, used as a ScriptHook VI plugin. Next: the
+   experiment in §9, in the game.
 4. Investigate a native-call host as a Vodka plugin (RESEARCH.md §5). Prefer named, checkable
    natives over raw addresses.
 5. Verify, one at a time: read local player position/rotation; create a remote ped; move it;
