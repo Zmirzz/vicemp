@@ -16,9 +16,29 @@ cargo run --release -p vicemp-server -- --config server/server.toml
 cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f
 ```
 
-The client plugin (`apps/client`, `vicemp.dll`) builds on Windows only. To try it, copy
-`target/release/vicemp.dll` into Vodka's `mods\` folder. It currently only identifies the
-game build and logs to `vicemp.log`.
+The client plugin (`apps/client`, `vicemp.dll`) builds on Windows only. **Never put it in
+Vodka's own `mods\` folder and never test with your normal data folder.** Run it through the
+launcher, which gives the game a separate data folder, so test runs cannot read or write your
+own saves or Vodka settings:
+
+```bat
+cargo build --release -p vicemp-client
+set VODKA_EXE=C:\path\to\vodka.exe
+scripts\vodka-test.cmd [the arguments you normally give vodka.exe]
+```
+
+It sets `LARP_DATA_DIR` to `%LOCALAPPDATA%\vicemp\test-data` (saves and settings of the test
+profile, which starts with no save) and `LARP_MODS_DIR` to `%LOCALAPPDATA%\vicemp\test-mods`
+(where it copies `vicemp.dll` and where `vicemp.log` appears). It refuses to run if `vicemp.dll`
+is in Vodka's own `mods\` folder. Before a run it prints `vodka.exe config`, so you can check
+the data folder is the test one. The plugin itself keeps multiplayer off unless `LARP_DATA_DIR`
+holds the marker file the launcher creates (`apps/client/src/lib.rs`, `save_isolation`).
+
+As an extra safety net before your first test, copy your normal saves folder somewhere safe
+(`vodka.exe config` shows the data folder; saves are in `<data>\<title id>\saves`).
+
+Other mods in Vodka's own `mods\` folder still load in test runs; they use the test data folder
+too.
 
 ## Rules
 

@@ -80,6 +80,18 @@ Not used: any leaked source, game files, SDK binaries or keys.
   the title's import table) are not filtered. ReVIvedMP relies on this. **Must be confirmed**
   under Vodka in Phase 2 before anything else.
 
+### 3.4 Saves and settings
+
+- **[fact]** Game saves live in `<data>\<title id>\saves`, Vodka's settings in
+  `<data>\<title id>\settings.ini` beside them (`apps/larp/src/run.rs:69`,
+  `crates/larp-hle/src/runtime.rs:120-127`). Saves are written all-or-nothing, a new version
+  per update (`crates/larp-hle/src/modules/xgamesave.rs`).
+- **[fact]** `<data>` is `LARP_DATA_DIR` when set; otherwise `data\` beside `vodka.exe` if that
+  folder exists, else `%LOCALAPPDATA%\larp\data` (`crates/larp-core/src/config.rs`).
+- **Consequence**: setting `LARP_DATA_DIR` to another folder gives a run its own saves and
+  settings without touching the player's. ViceMP tests always run that way
+  (`scripts/vodka-test.cmd`), and the plugin refuses multiplayer otherwise.
+
 ## 4. ReVIvedMP (prior art, partly ported)
 
 - **[fact]** ~1100 commits since 2026-12-06, most authored by AI agents; version 0.0.91.

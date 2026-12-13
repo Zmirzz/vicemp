@@ -23,7 +23,9 @@ AGENTS.md. Decision: separate workspace, transport ported from ReVIvedMP.
 
 ## Phase 2: first real session (next)
 
-Steps, in order, each recorded before the next:
+Steps, in order, each recorded before the next. **Every game run uses `scripts/vodka-test.cmd`**,
+so tests never touch the player's own saves (RESEARCH.md §3.4); the plugin refuses
+multiplayer without an isolated data folder.
 
 1. Run `vicemp.dll` under Vodka v0.7.0 with build 1.0.2.1; confirm it loads, finds the image and
    logs the build. Confirm Vodka's own features still work.
