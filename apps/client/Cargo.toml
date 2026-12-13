@@ -19,6 +19,7 @@ vicemp-vodka-adapter.workspace = true
 vicemp-scripthook.workspace = true
 vicemp-protocol.workspace = true
 vicemp-transport.workspace = true
+vicemp-client-core.workspace = true
 
 [dev-dependencies]
 vicemp-server.workspace = true

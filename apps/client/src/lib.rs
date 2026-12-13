@@ -21,6 +21,7 @@
 
 pub mod log;
 pub mod probe;
+pub mod session;
 pub mod spawn;
 
 use std::path::{Path, PathBuf};
@@ -32,6 +33,9 @@ use vicemp_vodka_adapter::{DetectError, VodkaAdapter};
 
 /// State shared with the ScriptHook VI entry points (`shvi_plugin_load` and the tick).
 pub static SHVI: Shared = Shared::new();
+
+/// Set when the session experiment's fiber is registered; the plugin thread then opens the link.
+pub static SESSION_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// How long the plugin thread waits for ScriptHook VI to call `shvi_plugin_load`. ScriptHook VI
 /// calls it right after `LoadLibrary` returns; Vodka never does.
@@ -136,12 +140,19 @@ pub fn plugin_main(log: &log::Log) {
                 spawn::Stage::Off => {}
                 s => log.line(&format!("experiment spawn-ped: {}", s.text())),
             }
-            log.line("multiplayer session not started: no game operation is verified yet (see COMPATIBILITY.md)");
+            if !SESSION_READY.load(std::sync::atomic::Ordering::Acquire) {
+                log.line("multiplayer session not started: only the opt-in session experiment joins one (see COMPATIBILITY.md)");
+            }
             let reading = shvi_entry_state::read_player();
             if let Some(why) = shvi_entry_state::read_player_note() {
                 log.line(why);
             }
-            watch_ticks(log, &SHVI, TICK_REPORT_EVERY, None, reading.then_some(&PLAYER));
+            std::thread::scope(|s| {
+                if SESSION_READY.load(std::sync::atomic::Ordering::Acquire) {
+                    start_session_link(log, s, &image.module_name);
+                }
+                watch_ticks(log, &SHVI, TICK_REPORT_EVERY, None, reading.then_some(&PLAYER));
+            });
         }
         Shared::REFUSED => log.line("game-thread tick: off (ViceMP refused ScriptHook VI's load call; shvi.log has the reason)"),
         _ => {
@@ -193,6 +204,42 @@ pub fn watch_ticks(log: &log::Log, shared: &Shared, every: Duration, reports: Op
         at = Instant::now();
         done += 1;
     }
+}
+
+/// The session experiment: opens the socket for `VICEMP_SERVER`, hands the fiber its link and runs
+/// the network thread (never the game's).
+fn start_session_link<'s>(log: &'s log::Log, s: &'s std::thread::Scope<'s, '_>, image_name: &str) {
+    let Some(server) = std::env::var("VICEMP_SERVER").ok().filter(|v| !v.trim().is_empty()) else {
+        log.line("session: off, VICEMP_SERVER is not set (vodka-test.cmd -Server host:port)");
+        return;
+    };
+    let (addr, sock) = match session::open(server.trim()) {
+        Ok(v) => v,
+        Err(e) => {
+            log.line(&format!("session: off, {e}"));
+            return;
+        }
+    };
+    let name = std::env::var("VICEMP_NAME")
+        .ok()
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| format!("player-{}", std::process::id() % 10_000));
+    let mut cfg = vicemp_client_core::ClientConfig::new(&name);
+    cfg.game_build = vicemp_vodka_adapter::pe::parse_image_name(image_name)
+        .and_then(|hex| vicemp_protocol::parse_build_id(&hex))
+        .unwrap_or([0; 8]);
+    let (to_net, outbound) = std::sync::mpsc::channel();
+    let (inbound, from_net) = std::sync::mpsc::channel();
+    if session::LINK.set(session::Link { to_net, from_net: std::sync::Mutex::new(from_net), cfg, server: addr }).is_err() {
+        return;
+    }
+    log.line(&format!(
+        "experiment session: on; server {addr}, name {name}; peds are {} moved at most every {} ms (details below)",
+        spawn::MODEL_NAME,
+        session::MOVE_EVERY_US / 1000
+    ));
+    s.spawn(move || session::run_network(&sock, addr, &outbound, &inbound, &|l| log.line(l)));
 }
 
 /// `VICEMP_PROBE=host:port`: join that server, log its answer, leave (see [`probe`]).
@@ -298,6 +345,7 @@ mod shvi_entry_state {
 /// ScriptHook VI entry points (`shvi.h`: `shvi_plugin_load`, a tick callback).
 #[cfg(windows)]
 mod shvi_entry {
+    use super::session::{self, PedOps, Runner, ToNet};
     use super::shvi_entry_state::READ_PLAYER;
     use super::spawn::{self, Ref, Stage, World};
     use super::{PLAYER, READ_PLAYER_AFTER_TICKS, READ_PLAYER_EVERY_TICKS, SHVI};
@@ -305,8 +353,8 @@ mod shvi_entry {
     use std::sync::OnceLock;
     use std::sync::atomic::Ordering;
     use vicemp_scripthook::{
-        ApiPrefix, EntityRef, Fiber, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED,
-        SHVI_OK, SPAWN_PED_NATIVES, ScriptApi, Shared, model_key, status_text, supported_build,
+        ApiPrefix, EntityRef, Fiber, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SESSION_NATIVES, SHVI_E_ABI_MISMATCH,
+        SHVI_E_UNSUPPORTED, SHVI_OK, SPAWN_PED_NATIVES, ScriptApi, Shared, model_key, status_text, supported_build,
     };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
@@ -396,6 +444,106 @@ mod shvi_entry {
         }
     }
 
+    /// The session experiment's calls, inside its fiber.
+    struct FiberPeds<'a> {
+        fiber: Fiber<'a>,
+        model: u64,
+    }
+
+    impl PedOps for FiberPeds<'_> {
+        fn wait(&mut self, ms: u32) {
+            self.fiber.wait(ms)
+        }
+        fn blocked(&mut self) -> bool {
+            HOST.get().is_none_or(|h| h.is_blocked())
+        }
+        fn owner_tick(&mut self) -> bool {
+            self.fiber.owner_tick() == SHVI_OK
+        }
+        fn player_pos(&mut self) -> Option<[f32; 3]> {
+            let n = self.fiber.natives();
+            n.player_ped().map(|me| n.entity_coords(me, true))
+        }
+        fn ped_create(&mut self, base: [f32; 3], heading: f32) -> Result<Ref, i32> {
+            self.fiber.ped_create(self.model, base, heading, 0).map(|r| (r.lo, r.hi))
+        }
+        fn set_coords(&mut self, e: Ref, base: [f32; 3]) {
+            self.fiber.natives().set_entity_coords(EntityRef { lo: e.0, hi: e.1 }, base)
+        }
+        fn coords(&mut self, e: Ref) -> [f32; 3] {
+            self.fiber.natives().entity_coords(EntityRef { lo: e.0, hi: e.1 }, false)
+        }
+        fn exists(&mut self, e: Ref) -> bool {
+            self.fiber.natives().does_entity_exist(EntityRef { lo: e.0, hi: e.1 })
+        }
+        fn set_mission_entity(&mut self, e: Ref) {
+            self.fiber.natives().set_entity_as_mission_entity(EntityRef { lo: e.0, hi: e.1 }, true, true)
+        }
+        fn delete_ped(&mut self, e: Ref) -> Ref {
+            let mut r = EntityRef { lo: e.0, hi: e.1 };
+            self.fiber.natives().delete_ped(&mut r);
+            (r.lo, r.hi)
+        }
+    }
+
+    /// The session fiber: waits for the plugin thread's link and a loaded world, then polls the
+    /// session once per tick until the online guard latches.
+    unsafe extern "C" fn session_fiber(_user: *mut c_void) {
+        let Some(api) = SCRIPT.get() else { return };
+        // SAFETY: ScriptHook VI runs this function as a script fiber.
+        let fiber = unsafe { Fiber::enter(api) };
+        let link = loop {
+            if let Some(l) = session::LINK.get() {
+                if SHVI.ticks.snapshot().count >= spawn::START_AFTER_TICKS && fiber.natives().player_ped().is_some() {
+                    break l;
+                }
+            }
+            fiber.wait(1000);
+        };
+        let _ = link.to_net.send(ToNet::Log(format!("session: in the world; joining {} as {}", link.server, link.cfg.name)));
+        let mut runner = Runner::new(link.cfg.clone(), FiberPeds { fiber, model: model_key(spawn::MODEL_NAME) });
+        loop {
+            if HOST.get().is_none_or(|h| h.is_blocked()) {
+                let _ = link.to_net.send(ToNet::Log("session: ScriptHook VI's online guard latched; leaving".into()));
+                runner.stop(&link.to_net);
+                break;
+            }
+            // Only this fiber takes the receiver, so the lock is never contended.
+            if let Ok(rx) = link.from_net.try_lock() {
+                runner.step(&mut || rx.try_recv().ok(), &link.to_net);
+            }
+            runner.game.ops.fiber.wait(0);
+        }
+        loop {
+            runner.game.ops.fiber.wait(1000);
+        }
+    }
+
+    /// Checks what the session experiment needs and registers its fiber.
+    fn start_session(host: &Host, module: *mut c_void) {
+        let api = match host.script_api() {
+            Ok(a) => a,
+            Err(e) => {
+                host.log(&format!("ViceMP: session off: {e}"));
+                return;
+            }
+        };
+        let missing: Vec<&str> = SESSION_NATIVES.iter().copied().filter(|n| !host.native_exists(n)).collect();
+        if !missing.is_empty() {
+            host.log(&format!("ViceMP: session off, not bound in this build: {}", missing.join(", ")));
+            return;
+        }
+        let api = *SCRIPT.get_or_init(|| api);
+        // SAFETY: `module` is in this DLL; the fiber takes no user data.
+        match unsafe { api.script_register(module, session_fiber, std::ptr::null_mut()) } {
+            Ok(()) => {
+                host.log("ViceMP: session fiber registered");
+                super::SESSION_READY.store(true, Ordering::Release);
+            }
+            Err(rc) => host.log(&format!("ViceMP: session off: script_register refused: {}", status_text(rc))),
+        }
+    }
+
     /// The spawn-ped fiber: runs the sequence once, then only yields.
     unsafe extern "C" fn spawn_fiber(_user: *mut c_void) {
         if let Some(api) = SCRIPT.get() {
@@ -469,8 +617,14 @@ mod shvi_entry {
         }
         let _ = HOST.set(host);
         let module = &MODULE_ANCHOR as *const u8 as *mut c_void;
-        if super::experiment(std::env::var("VICEMP_EXPERIMENT").ok().as_deref(), "spawn-ped") {
+        let exp = std::env::var("VICEMP_EXPERIMENT").ok();
+        if super::experiment(exp.as_deref(), "spawn-ped") && super::experiment(exp.as_deref(), "session") {
+            host.log("ViceMP: spawn-ped and session both make peds from one plugin; running only the session");
+        } else if super::experiment(exp.as_deref(), "spawn-ped") {
             start_spawn(&host, module);
+        }
+        if super::experiment(exp.as_deref(), "session") {
+            start_session(&host, module);
         }
         // SAFETY: `module` is in this DLL; `on_tick` takes no user data.
         match unsafe { host.tick_register(module, on_tick, std::ptr::null_mut()) } {

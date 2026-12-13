@@ -75,6 +75,17 @@ pub const PLAYER_READ_NATIVES: [&str; 3] = ["PLAYER_PED_ID", "GET_ENTITY_COORDS"
 pub const SPAWN_PED_NATIVES: [&str; 5] =
     ["PLAYER_PED_ID", "GET_ENTITY_COORDS", "DOES_ENTITY_EXIST", "SET_ENTITY_AS_MISSION_ENTITY", "DELETE_PED"];
 
+/// The session experiment's natives: the spawn-ped ones plus `SET_ENTITY_COORDS`, which ScriptHook
+/// VI's default table binds and its trainer ran in game (`docs/TRAINER.md` §3).
+pub const SESSION_NATIVES: [&str; 6] = [
+    "PLAYER_PED_ID",
+    "GET_ENTITY_COORDS",
+    "DOES_ENTITY_EXIST",
+    "SET_ENTITY_AS_MISSION_ENTITY",
+    "DELETE_PED",
+    "SET_ENTITY_COORDS",
+];
+
 /// Native calls, valid only inside a tick callback or script fiber (the host refuses them anywhere
 /// else).
 pub struct Natives<'a> {
@@ -131,6 +142,18 @@ impl<'a> Natives<'a> {
     /// the running script: call it on an owner tick.
     pub fn set_entity_as_mission_entity(&self, e: EntityRef, script_host_object: bool, grab: bool) {
         self.call("SET_ENTITY_AS_MISSION_ENTITY", &[e.lo, e.hi, script_host_object as u64, grab as u64]);
+    }
+
+    /// `SET_ENTITY_COORDS(entity, pos, keep_tasks, false, false, false, -1.0)`: puts the entity's
+    /// base at `pos`. Cells from ScriptHook VI `sdk/include/shvi/natives_vi.hpp` (entity 2, vector3 2
+    /// as `x | y << 32` then z, four bools, a float); the flags as its trainer passes them
+    /// (`samples/trainer/trainer.hpp`). `docs/TRAINER.md` §3: with the first flag false the game
+    /// ends the ped's tasks on every call and faulted when that was repeated, so ViceMP always
+    /// passes true and has no parameter for it.
+    pub fn set_entity_coords(&self, e: EntityRef, pos: [f32; 3]) {
+        let xy = (pos[1].to_bits() as u64) << 32 | pos[0].to_bits() as u64;
+        let float = |f: f32| f.to_bits() as u64;
+        self.call("SET_ENTITY_COORDS", &[e.lo, e.hi, xy, float(pos[2]), 1, 0, 0, 0, float(-1.0)]);
     }
 
     /// `DELETE_PED(&ped)`: deletes the ped if the running script owns it. Call it on an owner tick
@@ -241,5 +264,17 @@ mod tests {
         assert_eq!(tail[0], (engine_hash("DOES_ENTITY_EXIST"), vec![0x33, 0x44]));
         assert_eq!(tail[1], (engine_hash("SET_ENTITY_AS_MISSION_ENTITY"), vec![0x33, 0x44, 1, 1]));
         assert_eq!(tail[2], (engine_hash("DELETE_PED"), vec![&raw mut ped as u64]), "one cell: the reference's address");
+
+        n.set_entity_coords(ped, [1.0, 2.5, -3.0]);
+        let calls = CALLS.with(|c| c.borrow().clone());
+        let xy = (2.5f32.to_bits() as u64) << 32 | 1.0f32.to_bits() as u64;
+        assert_eq!(
+            calls.last().unwrap(),
+            &(
+                engine_hash("SET_ENTITY_COORDS"),
+                vec![0x33, 0x44, xy, (-3.0f32).to_bits() as u64, 1, 0, 0, 0, (-1.0f32).to_bits() as u64]
+            ),
+            "nine cells, the first flag true"
+        );
     }
 }

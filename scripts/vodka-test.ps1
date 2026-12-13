@@ -13,6 +13,9 @@
 #   scripts\vodka-test.cmd -SpawnPed       experiment: once a save is loaded, the plugin creates one ped
 #                                      2 m from the player, logs it for 10 s, then deletes it
 #                                      (VICEMP_EXPERIMENT=spawn-ped; may be combined with -ReadPlayer)
+#   scripts\vodka-test.cmd -Server 127.0.0.1:7788 [-Name alice]   experiment: once a save is loaded,
+#                                      join that ViceMP server, send the player's position and show
+#                                      other players as peds (VICEMP_EXPERIMENT=session, VICEMP_SERVER)
 #
 # ScriptHook VI (built by scripts\build-scripthook.cmd) is copied into portable\mods, and the
 # plugin goes in as its plugin, portable\mods\shvi\plugins\vicemp.asi (ARCHITECTURE.md D10).
@@ -32,7 +35,7 @@
 #                        it would use a bindings.ini beside vodka.exe
 # Not applied: the MFG unlocker (the launcher writes a file beside vodka.exe for it).
 [CmdletBinding()]
-param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed)
+param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name)
 
 $ErrorActionPreference = 'Stop'
 function Fail([string]$msg) { Write-Host "vodka-test: $msg" -ForegroundColor Red; exit 1 }
@@ -70,7 +73,7 @@ $dll = Join-Path $repo 'target\release\vicemp.dll'
 if (-not (Test-Path -LiteralPath $dll)) { Fail "$dll not found; build it: cargo build --release -p vicemp-client" }
 # Vodka loads its own mods folder as well as ours: a ScriptHook VI there would start twice.
 if (Test-Path -LiteralPath (Join-Path $root 'mods\ScriptHookVI.dll')) { Fail "found ScriptHookVI.dll in $root\mods; ViceMP brings its own in its portable mods folder. Move yours out of $root\mods for test runs" }
-if (($ReadPlayer -or $SpawnPed) -and $NoScriptHook) { Fail '-ReadPlayer and -SpawnPed need ScriptHook VI (natives are called through it); drop -NoScriptHook' }
+if (($ReadPlayer -or $SpawnPed -or $Server) -and $NoScriptHook) { Fail '-ReadPlayer, -SpawnPed and -Server need ScriptHook VI (natives are called through it); drop -NoScriptHook' }
 $shvi = Join-Path $repo 'target\scripthook-vi\bundle'
 if (-not $NoScriptHook -and -not (Test-Path -LiteralPath (Join-Path $shvi 'ScriptHookVI.dll'))) { Fail "$shvi not found; build it: scripts\build-scripthook.cmd (or run with -NoScriptHook)" }
 
@@ -127,6 +130,8 @@ if ($Probe) { $envs.VICEMP_PROBE = $Probe }
 $experiments = @()
 if ($ReadPlayer) { $experiments += 'read-player' }
 if ($SpawnPed) { $experiments += 'spawn-ped' }
+if ($Server) { $experiments += 'session'; $envs.VICEMP_SERVER = $Server }
+if ($Name) { $envs.VICEMP_NAME = $Name }
 if ($experiments) { $envs.VICEMP_EXPERIMENT = $experiments -join ',' }
 $theme = if ($cfg -and $cfg.theme) { $cfg.theme } else { $null }
 $themeParts = @(Opt $theme 'preset' 'zinc')
@@ -209,7 +214,7 @@ Write-Host "Command:    vodka.exe $($argv -join ' ')"
 foreach ($k in $envs.Keys) { Write-Host ("  {0}={1}" -f $k, $envs[$k]) }
 if ($DryRun) { Write-Host 'Dry run: nothing started, nothing written.'; exit 0 }
 
-foreach ($k in $managed + 'VICEMP_PROBE', 'VICEMP_EXPERIMENT') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+foreach ($k in $managed + 'VICEMP_PROBE', 'VICEMP_EXPERIMENT', 'VICEMP_SERVER', 'VICEMP_NAME') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
 foreach ($k in $envs.Keys) { Set-Item -LiteralPath "Env:$k" -Value $envs[$k] }
 $pluginLog = if ($NoScriptHook) { Join-Path $mods 'vicemp.log' } else { Join-Path $mods 'shvi\plugins\vicemp.log' }
 Write-Host "Starting. The plugin log is $pluginLog$(if (-not $NoScriptHook) { "; ScriptHook VI's is $(Join-Path $mods 'shvi\shvi.log')" })"

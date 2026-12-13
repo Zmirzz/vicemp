@@ -50,7 +50,12 @@ deletes it (each step in `shvi.log`, the stage reached in `vicemp.log`); the two
 Two copies of the game on one PC: `scripts\new-portable.cmd -To portable2` copies ViceMP's portable
 folder (test saves, cache, launch options, key bindings; ~19 GB), then start
 `scripts\vodka-test.cmd` and `scripts\vodka-test.cmd -Portable portable2`. Each copy writes only its
-own folder. The second rebuilds its pipelines slowly while the first runs. A
+own folder. The second rebuilds its pipelines slowly while the first runs.
+Two players on one PC: start the server (`target\release\vicemp-server.exe --config server\server.toml`),
+then `scripts\vodka-test.cmd -Server 127.0.0.1:7788 -Name alpha` and
+`scripts\vodka-test.cmd -Portable portable2 -Server 127.0.0.1:7788 -Name bravo`. Once a save is
+loaded each copy joins, sends its player's position and shows the other player as a `cs_mandy` ped
+moved at most twice a second (`apps/client/src/session.rs`; progress in each copy's `vicemp.log`). A
 `ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
 
 **The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play

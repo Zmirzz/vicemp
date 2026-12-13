@@ -397,6 +397,7 @@ dependencies = [
 name = "vicemp-client"
 version = "0.1.0"
 dependencies = [
+ "vicemp-client-core",
  "vicemp-game-api",
  "vicemp-protocol",
  "vicemp-scripthook",
