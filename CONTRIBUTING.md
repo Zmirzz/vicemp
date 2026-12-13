@@ -18,40 +18,46 @@ cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b
 
 The client plugin (`apps/client`, `vicemp.dll`) builds on Windows only. **ViceMP is portable
 and never touches your existing Vodka setup** (ARCHITECTURE.md D9): never put it in Vodka's
-own `mods\` folder and never test with your normal data folder. Run it through the test
-launcher, which keeps everything Vodka writes under `<ViceMP>\portable\`:
+own `mods\` folder and never test with your normal data folder. Everything a test run writes
+stays under `<ViceMP>\portable\` (git-ignored; `VICEMP_PORTABLE` or `-Portable` moves it, but
+never into the Vodka launcher's folder).
 
 ```bat
 cargo build --release -p vicemp-client
-scripts\vodka-test.cmd [the arguments you normally give vodka.exe]
+scripts\import-settings.cmd              (optional, once: copy your Vodka settings in)
+scripts\vodka-test.cmd -DryRun           (show what would run)
+scripts\vodka-test.cmd                   (start the game)
 ```
 
-`vodka.exe` and the game folder are read (never written) from the Vodka launcher's settings
-(`%APPDATA%\app.skuza.vodka\launcher-config.json`: `larpExe`, `gameDir`); set `VODKA_EXE` or
-`LARP_GAME_DIR` to override them. The launcher's `dataDir` and `cacheDir` are never used.
+**Importing your settings** (`scripts/import-settings.ps1`) copies, only when you run it, your
+Vodka launch options (`portable\launch.json`), Vodka `settings.ini` and keybinds
+(`portable\bindings.ini`); `-IncludeCache` also copies the shader cache (large, but it saves a
+slow first run). `-From LarpCity -LarpCityRoot <your Larp folder>` imports a LarpCity
+`settings.ini` (Vodka ignores keys it does not know); LarpCity's `controls.ini` cannot be
+imported, its format differs. Your files are only read, saves are never imported, earlier
+imports are kept unless you pass `-Force`, and `-DryRun` shows what would be copied.
 
-It always sets, overriding your environment:
+**The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play
+does (same command and options, mirrored from Vodka v0.7.0 `launcher/src-tauri/src/process.rs`),
+with options from `portable\launch.json`, else read from the Vodka launcher's settings. It
+always sets, overriding your environment:
 
 | Variable | Folder | Holds |
 |----------|--------|-------|
-| `LARP_DATA_DIR` | `portable\data` | saves and Vodka settings of the test profile (starts with no save) |
-| `LARP_CACHE_DIR` | `portable\cache` | shader and image cache; the first run rebuilds it, which is slow |
+| `LARP_DATA_DIR` | `portable\data` | test saves (none at first) and Vodka `settings.ini` |
+| `LARP_CACHE_DIR` | `portable\cache` | shader and image cache; rebuilt on the first run unless imported |
 | `LARP_MODS_DIR` | `portable\mods` | `vicemp.dll` (copied there) and `vicemp.log` |
+| `LARP_MNK_BINDINGS` | `portable\bindings.ini` | keybinds; Vodka writes defaults if missing and saves rebinds here |
 
-`VICEMP_PORTABLE` moves the portable folder; it is refused inside the Vodka launcher's folder.
-To skip the slow first run you may copy your own Vodka cache into `portable\cache` yourself
-(it holds only data Vodka can rebuild); the script never does it for you. It refuses to run if
-`vicemp.dll` is in Vodka's own `mods\` folder. Before a run it prints `vodka.exe config`, so you can check
-the data folder is the test one. The plugin itself keeps multiplayer off unless `LARP_DATA_DIR`
-holds the marker file the launcher creates (`apps/client/src/lib.rs`, `save_isolation`).
+Not applied in test runs: the MFG unlocker (the Vodka launcher writes a file beside `vodka.exe`
+for it). The launcher refuses to run if `vicemp.dll` is in Vodka's own `mods\` folder or if
+native mods are disabled. The plugin keeps multiplayer off unless `LARP_DATA_DIR` holds the
+marker file the launcher creates (`apps/client/src/lib.rs`, `save_isolation`). Other mods in
+Vodka's own `mods\` folder still load in test runs, with the portable folders.
 
-As an extra safety net before your first test, copy your normal saves folder somewhere safe.
-Saves are in `<data>\<title id>\saves`. If you start Vodka directly, `vodka.exe config` shows
-`<data>`; if you start it through a launcher, the launcher chooses it (the Vodka launcher uses
-`%APPDATA%\app.skuza.vodka\data`), so look there.
-
-Other mods in Vodka's own `mods\` folder still load in test runs; they use the test data folder
-too.
+As an extra safety net before your first test, back up your saves: `<data>\7952987A\saves`,
+where `<data>` is the Vodka launcher's data folder (`%APPDATA%\app.skuza.vodka\data`), or,
+without the launcher, what `vodka.exe config` shows.
 
 ## Rules
 

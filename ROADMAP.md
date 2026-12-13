@@ -58,5 +58,6 @@ protocol; Ctrl+C handling; long-run soak tests.
 
 Optional master server (direct connect stays first-class), vehicles and more entity kinds as
 capabilities are verified, launcher (Tauri). The launcher is portable like the rest of ViceMP:
-its own settings beside it, never editing the Vodka launcher's settings or folders (D9). Not planned: gameplay systems in the platform
+its own settings beside it, never editing the Vodka launcher's settings or folders (D9), and
+an import of a player's Vodka / LarpCity settings by copying, as `scripts/import-settings.ps1` does. Not planned: gameplay systems in the platform
 itself (roleplay, economy, jobs, inventory, progression), official-service integration.

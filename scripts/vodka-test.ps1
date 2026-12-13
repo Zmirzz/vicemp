@@ -1,0 +1,177 @@
+# Starts the game under Vodka for ViceMP testing, the way the Vodka launcher's Play does, but
+# from ViceMP's own portable folder: nothing of anyone's existing Vodka setup is written
+# (saves, settings, cache, key bindings, mods folder, launcher settings). ARCHITECTURE.md D9.
+#
+#   scripts\vodka-test.cmd            start the game
+#   scripts\vodka-test.cmd -DryRun    print what would run, start nothing
+#
+# vodka.exe, the game folder and the launch options (console, resolution, DLC, graphics, pad)
+# come from portable\launch.json once imported (scripts\import-settings.cmd), else they are
+# READ from the Vodka launcher's settings (%APPDATA%\app.skuza.vodka\launcher-config.json).
+# The command and variables mirror Vodka v0.7.0 launcher/src-tauri/src/process.rs
+# `prepare_command` (commit ad61e45734ef790fe2de3f16e425eb566e48fc2d), with these replaced:
+#   LARP_DATA_DIR     -> portable\data      (test saves, Vodka settings.ini)
+#   LARP_CACHE_DIR    -> portable\cache     (shaders; the first run rebuilds it unless copied)
+#   LARP_MODS_DIR     -> portable\mods      (vicemp.dll, vicemp.log)
+#   LARP_MNK_BINDINGS -> portable\bindings.ini, always: Vodka creates defaults there when it is
+#                        missing and saves in-game rebinds there (larp-hle mnk.rs); left unset,
+#                        it would use a bindings.ini beside vodka.exe
+# Not applied: the MFG unlocker (the launcher writes a file beside vodka.exe for it).
+[CmdletBinding()]
+param([switch]$DryRun, [string]$Portable)
+
+$ErrorActionPreference = 'Stop'
+function Fail([string]$msg) { Write-Host "vodka-test: $msg" -ForegroundColor Red; exit 1 }
+
+$repo = Split-Path -Parent $PSScriptRoot
+if (-not $Portable) { $Portable = if ($env:VICEMP_PORTABLE) { $env:VICEMP_PORTABLE } else { Join-Path $repo 'portable' } }
+$Portable = [IO.Path]::GetFullPath($Portable)
+$launcherRoot = Join-Path $env:APPDATA 'app.skuza.vodka'
+if ($Portable.TrimEnd('\').StartsWith($launcherRoot.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+    Fail "refusing: the portable folder $Portable is inside the Vodka launcher's folder $launcherRoot"
+}
+
+# ---- the Vodka launcher's settings, read only --------------------------------------------
+$imported = Join-Path $Portable 'launch.json'
+$cfgFile = if (Test-Path -LiteralPath $imported) { $imported } else { Join-Path $launcherRoot 'launcher-config.json' }
+$cfg = if (Test-Path -LiteralPath $cfgFile) { Get-Content -Raw -LiteralPath $cfgFile | ConvertFrom-Json } else { $null }
+if ($cfg) { Write-Host "Options:    $cfgFile (read only)" }
+function Opt($section, [string]$name, $default) {
+    if ($section -and ($section.PSObject.Properties.Name -contains $name) -and $null -ne $section.$name) { $section.$name } else { $default }
+}
+$paths = if ($cfg) { $cfg.paths } else { $null }
+$launch = if ($cfg) { $cfg.launch } else { $null }
+
+$vodka = if ($env:VODKA_EXE) { $env:VODKA_EXE } else { Opt $paths 'larpExe' '' }
+$game = if ($env:LARP_GAME_DIR) { $env:LARP_GAME_DIR } else { Opt $paths 'gameDir' '' }
+if (-not $vodka -or -not (Test-Path -LiteralPath $vodka -PathType Leaf)) { Fail "vodka.exe not found ('$vodka'); set VODKA_EXE" }
+if ([IO.Path]::GetFileName($vodka) -ieq 'vodka-launcher.exe') { Fail "VODKA_EXE is the launcher; point it at vodka.exe" }
+$gameExe = Join-Path $game 'game_scarlett_master.exe'
+if (-not $game -or -not (Test-Path -LiteralPath $gameExe -PathType Leaf)) { Fail "game not found ('$gameExe'); set LARP_GAME_DIR" }
+$root = Split-Path -Parent $vodka
+
+if (Opt $launch 'disableNativeMods' $false) { Fail "native mods are disabled in the Vodka launcher (LARP_NO_MODS), so vicemp.dll could not load" }
+if (Test-Path -LiteralPath (Join-Path $root 'mods\vicemp.dll')) { Fail "found vicemp.dll in $root\mods; remove it: ViceMP loads only from its portable mods folder" }
+$dll = Join-Path $repo 'target\release\vicemp.dll'
+if (-not (Test-Path -LiteralPath $dll)) { Fail "$dll not found; build it: cargo build --release -p vicemp-client" }
+
+# ---- portable folders --------------------------------------------------------------------
+$data = Join-Path $Portable 'data'; $cache = Join-Path $Portable 'cache'; $mods = Join-Path $Portable 'mods'
+$bindings = Join-Path $Portable 'bindings.ini'
+$marker = Join-Path $data 'vicemp-test-data.txt'   # the plugin refuses multiplayer without it
+if (-not $DryRun) {
+    foreach ($d in $data, $cache, $mods) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+    if (-not (Test-Path -LiteralPath $marker)) { Set-Content -LiteralPath $marker -Value 'ViceMP test data folder. Saves here are test saves, not your own.' }
+    Copy-Item -LiteralPath $dll -Destination (Join-Path $mods 'vicemp.dll') -Force
+}
+
+# ---- environment, as prepare_command builds it --------------------------------------------
+$managed = 'LARP_LOG LARP_GAME_DIR LARP_CACHE_DIR LARP_SHADER_REPLACE LARP_DATA_DIR LARP_DLSS_PATH LARP_FSR_PATH LARP_XESS_PATH LARP_STREAMLINE_DIR LARP_MNK_BINDINGS LARP_OVERLAY_THEME LARP_XESS_FG LARP_MFG_UNLOCKER LARP_DLSS_PRESET LARP_DLSS_INT8 LARP_DLSS_INT8_DIR LARP_OWNED LARP_RT LARP_SUBRENDER_WORKERS LARP_LAZY_PIPELINES LARP_PERF_OVERLAY LARP_HIDE_PIPELINE_BANNER LARP_GAME_LANGUAGE LARP_ULTRAWIDE LARP_MODS_DIR LARP_NO_TEARING LARP_VSYNC LARP_ASYNC_COMPUTE LARP_WEATHER_FIX LARP_DS_TRIGGERS LARP_DS_HAPTICS LARP_DS_TRIGGER_STRENGTH LARP_DS_LIGHTBAR LARP_MIP_BIAS LARP_KEPT_MIPS_MB LARP_DSTORAGE_CACHE_GB LARP_RESOLUTION LARP_NO_MODS' -split ' '
+$envs = [ordered]@{}
+$envs.LARP_LOG = 'info'; $envs.NO_COLOR = '1'
+$envs.LARP_GAME_DIR = $game
+$envs.LARP_CACHE_DIR = $cache
+$shaderReplace = Opt $paths 'shaderReplace' ''
+if (-not $shaderReplace) { $shaderReplace = Join-Path $root 'shader-replace' }
+if (-not (Test-Path -LiteralPath $shaderReplace -PathType Container)) { Fail "missing shader-replace folder: $shaderReplace" }
+$envs.LARP_SHADER_REPLACE = $shaderReplace
+$envs.LARP_DATA_DIR = $data
+function RuntimeDir([string]$sub, [string[]]$markers) {
+    foreach ($dir in (Join-Path $root $sub), (Join-Path (Join-Path $game 'bin') $sub)) {
+        foreach ($m in $markers) { if (Test-Path -LiteralPath (Join-Path $dir $m) -PathType Leaf) { return $dir } }
+    }
+    return $null
+}
+$envs.LARP_DLSS_PATH = (RuntimeDir 'dlss' 'nvngx_dlss.dll'), (Join-Path $root 'dlss') | Where-Object { $_ } | Select-Object -First 1
+$envs.LARP_FSR_PATH = (RuntimeDir 'fsr' 'amd_fidelityfx_loader_dx12.dll'), (Join-Path $root 'fsr') | Where-Object { $_ } | Select-Object -First 1
+$envs.LARP_XESS_PATH = (RuntimeDir 'xess' 'libxess.dll', 'libxess_fg.dll'), (Join-Path $root 'xess') | Where-Object { $_ } | Select-Object -First 1
+$streamline = RuntimeDir 'streamline' 'sl.interposer.dll'
+if ($streamline) { $envs.LARP_STREAMLINE_DIR = $streamline }
+$envs.LARP_MNK_BINDINGS = $bindings
+$theme = if ($cfg -and $cfg.theme) { $cfg.theme } else { $null }
+$themeParts = @(Opt $theme 'preset' 'zinc')
+if ($theme -and $theme.colors) { foreach ($p in $theme.colors.PSObject.Properties) { $themeParts += "$($p.Name)=$($p.Value)" } }
+$envs.LARP_OVERLAY_THEME = $themeParts -join ';'
+
+# XeSS frame generation comes from the (portable) Vodka settings.ini, as in the launcher.
+$settings = @{}
+$settingsIni = Join-Path $data '7952987A\settings.ini'
+if (Test-Path -LiteralPath $settingsIni) {
+    foreach ($line in Get-Content -LiteralPath $settingsIni) {
+        if ($line -match '^\s*([^#;\[\s][^=]*?)\s*=\s*([^;#]*?)\s*(?:[;#].*)?$') { $settings[$Matches[1]] = $Matches[2] }
+    }
+}
+$xessFg = if ($settings['frame_generator'] -eq 'xess') { @{ '2x' = '2'; '3x' = '3'; '4x' = '4' }[$settings['frame_generation']] } else { $null }
+if ($xessFg) { $envs.LARP_XESS_FG = $xessFg }
+elseif (Opt $launch 'useMfgUnlocker' $true) { Write-Host 'vodka-test: note: the MFG unlocker is not applied in test runs' -ForegroundColor Yellow }
+
+$resolution = Opt $launch 'resolution' 'default'
+if ($resolution -ne 'default') { $envs.LARP_RESOLUTION = $resolution }
+$dlssPreset = Opt $launch 'dlssPreset' 'default'
+if ($dlssPreset -ne 'default') { $envs.LARP_DLSS_PRESET = $dlssPreset }
+$int8 = Opt $launch 'dlssInt8' 'off'
+if ($int8 -ne 'off') {
+    $envs.LARP_DLSS_INT8 = $int8
+    $envs.LARP_DLSS_INT8_DIR = (RuntimeDir 'dlss-int8' 'dlssg_sm86.dll'), (Join-Path $root 'dlss-int8') | Where-Object { $_ } | Select-Object -First 1
+}
+$owned = @()
+if (Opt $launch 'ultimateEdition' $false) { $owned += '9PN4LLBR8RCH' }
+if (Opt $launch 'viceCityPack' $false) { $owned += '9PLVSSH8849X' }
+if ($owned) { $envs.LARP_OWNED = $owned -join ',' }
+$bool = { param($v) if ($v) { '1' } else { '0' } }
+$envs.LARP_RT = 'hardware'
+$envs.LARP_SUBRENDER_WORKERS = [string](Opt $launch 'subrenderWorkers' 8)
+$envs.LARP_LAZY_PIPELINES = & $bool (Opt $launch 'lazyPipelines' $false)
+$envs.LARP_PERF_OVERLAY = & $bool (Opt $launch 'perfOverlay' $false)
+$envs.LARP_ULTRAWIDE = & $bool (Opt $launch 'ultrawide' $false)
+$envs.LARP_MODS_DIR = $mods
+if (Opt $launch 'hidePipelineBanner' $false) { $envs.LARP_HIDE_PIPELINE_BANNER = '1' }
+$lang = Opt $launch 'gameLanguage' 'auto'
+if ($lang -and $lang -ne 'auto') { $envs.LARP_GAME_LANGUAGE = $lang }
+if (-not (Opt $launch 'allowTearing' $true)) { $envs.LARP_NO_TEARING = '1' }
+if (Opt $launch 'vsync' $false) { $envs.LARP_VSYNC = '1' }
+if (-not (Opt $launch 'asyncCompute' $true)) { $envs.LARP_ASYNC_COMPUTE = '0' }
+if (Opt $launch 'weatherFix' $false) { $envs.LARP_WEATHER_FIX = '1' }
+if (Opt $launch 'gpuCrashDiagnostics' $false) { $envs.LARP_D3D12_DRED = '1' }
+switch (Opt $launch 'dsInput' 'auto') {
+    'native' { $envs.LARP_DUALSENSE = 'native'; $envs.LARP_DS_SDL = '0' }
+    'sdl' { $envs.LARP_DUALSENSE = 'auto'; $envs.LARP_DS_SDL = '1' }
+}
+if (-not (Opt $launch 'dsTriggers' $true)) { $envs.LARP_DS_TRIGGERS = '0' }
+if (-not (Opt $launch 'dsHaptics' $true)) { $envs.LARP_DS_HAPTICS = '0' }
+$strength = Opt $launch 'dsTriggerStrength' 'strong'
+if ($strength -in 'strong', 'medium', 'weak', 'off') { $envs.LARP_DS_TRIGGER_STRENGTH = $strength }
+$lightbar = Opt $launch 'dsLightbar' 'dynamic'
+if ($lightbar -and $lightbar -ne 'dynamic') { $envs.LARP_DS_LIGHTBAR = $lightbar }
+foreach ($pair in @(@('mipBias', 'LARP_MIP_BIAS'), @('keptMipsMb', 'LARP_KEPT_MIPS_MB'), @('dstorageCacheGb', 'LARP_DSTORAGE_CACHE_GB'))) {
+    $v = Opt $launch $pair[0] $null
+    if ($null -ne $v -and "$v" -ne '') { $envs[$pair[1]] = [string]$v }
+}
+
+# ---- arguments --------------------------------------------------------------------------
+$argv = @('run', $gameExe, '--execute', '--console', (Opt $launch 'console' 'series-s'))
+foreach ($pair in @(@('streamBudget', '--stream-budget'), @('cardBudget', '--card-budget'))) {
+    $v = Opt $launch $pair[0] $null
+    if ($null -ne $v -and "$v" -ne '') { $argv += $pair[1], [string]$v }
+}
+$argv += '--'
+if (Opt $launch 'skipIntro' $true) { $argv += '-skipToIIS' }
+
+# Every path ViceMP lets Vodka write to must be under the portable folder.
+foreach ($k in 'LARP_DATA_DIR', 'LARP_CACHE_DIR', 'LARP_MODS_DIR', 'LARP_MNK_BINDINGS') {
+    if ($envs.Contains($k) -and -not ([IO.Path]::GetFullPath($envs[$k])).StartsWith($Portable, [StringComparison]::OrdinalIgnoreCase)) { Fail "internal error: $k is outside the portable folder" }
+}
+
+Write-Host "Vodka:      $vodka"
+Write-Host "Game:       $game"
+Write-Host "Portable:   $Portable  (data, cache, mods, bindings.ini$(if (-not (Test-Path -LiteralPath $bindings)) { ': Vodka will create defaults' }))"
+Write-Host "Command:    vodka.exe $($argv -join ' ')"
+foreach ($k in $envs.Keys) { Write-Host ("  {0}={1}" -f $k, $envs[$k]) }
+if ($DryRun) { Write-Host 'Dry run: nothing started, nothing written.'; exit 0 }
+
+foreach ($k in $managed) { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+foreach ($k in $envs.Keys) { Set-Item -LiteralPath "Env:$k" -Value $envs[$k] }
+Write-Host "Starting. The plugin log is $(Join-Path $mods 'vicemp.log')"
+$quoted = $argv | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }
+$p = Start-Process -FilePath $vodka -ArgumentList $quoted -WorkingDirectory $root -NoNewWindow -PassThru -Wait
+exit $p.ExitCode

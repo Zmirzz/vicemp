@@ -22,7 +22,8 @@ Read this before changing anything. CONTRIBUTING.md applies too; where they diff
 10. **Never touch a player's existing setup** (ARCHITECTURE.md D9). ViceMP is portable: its
     settings, saves, cache and mods live under its own `portable\` folder. Never write to a
     player's Vodka data folder (saves, `settings.ini`), cache, `mods\` folder or Vodka launcher
-    settings (`%APPDATA%\app.skuza.vodka`); read them at most. Game runs go through
+    settings (`%APPDATA%\app.skuza.vodka`), or a `bindings.ini` it uses; read them at most, and
+    copy from them only in the player-run import (`scripts/import-settings.ps1`), never saves. Game runs go through
     `scripts/vodka-test.cmd`; never weaken `save_isolation` in `apps/client` or start a session
     without it, and never tell a user to test with their normal setup.
 

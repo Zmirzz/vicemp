@@ -19,7 +19,7 @@ written; **[open]** not decided.
 | D6 | **No game access is implemented yet.** The Vodka adapter only identifies the build. | No hook or native has been verified under Vodka by this project. COMPATIBILITY.md. |
 | D7 | **Std UDP, no Tokio** in the server for now. | One socket, one loop; Tokio adds nothing until there is concurrent I/O (HTTP query, master server). Revisit then. |
 | D8 | **Scripting deferred** (Lua 5.4 vs Luau undecided). | No gameplay surface to script until Phase 2 is proven. RESEARCH.md §7. |
-| D9 | **Portable, and never touch an existing setup.** ViceMP keeps its own settings, saves, cache, mods and (later) launcher under its own folder (`portable\`), and never writes to a player's Vodka data, cache, mods folder or launcher settings. Reading them (e.g. to find `vodka.exe` and the game) is the most it does. | A working Vodka setup is hard for players to get right; ViceMP must not be able to break their singleplayer saves or settings. RESEARCH.md §3.4. |
+| D9 | **Portable, and never touch an existing setup.** ViceMP keeps its own settings, saves, cache, mods and (later) launcher under its own folder (`portable\`), and never writes to a player's Vodka data, cache, mods folder or launcher settings. Reading them (to find `vodka.exe` and the game, or to import settings by copying when the player asks) is the most it does. | A working Vodka setup is hard for players to get right; ViceMP must not be able to break their singleplayer saves or settings. RESEARCH.md §3.4. |
 
 ## 2. Components
 

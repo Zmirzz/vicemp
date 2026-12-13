@@ -43,6 +43,8 @@ Toolchain: stable Rust ≥ 1.85 (edition 2024).
 | 2026-12-13 | Workspace tests | `cargo test --workspace` on Windows 11 | all pass |
 | 2026-12-13 | Two clients over real UDP | release server on 127.0.0.1:7788, `vicemp-bot --count 2 --seconds 12` (mock game) | both joined, each saw the other, both left with reason QUIT |
 | 2026-12-13 | Test launcher isolates saves | `scripts/vodka-test.cmd` with a stand-in `vodka.exe` that prints its arguments and environment | `LARP_DATA_DIR`/`LARP_CACHE_DIR`/`LARP_MODS_DIR` set to `portable\` (overriding the environment), launcher settings read only for `vodka.exe` and the game, marker written, arguments passed unchanged, refuses when `vicemp.dll` is in Vodka's `mods\`. Not yet run with the real Vodka |
+| 2026-12-13 | Test launcher matches the Vodka launcher's Play | `vodka-test.cmd -DryRun` on a real Vodka 0.7.0 launcher setup, compared with `prepare_command` | same command and options; data, cache, mods, keybinds in `portable\`. Not yet started for real |
+| 2026-12-13 | Settings import | `import-settings.ps1` in a sandbox (Vodka with cache, re-run, `-Force`, LarpCity, refusal) and on a real Vodka setup | copies verified by hash; source files unchanged; LarpCity path tested with a synthetic folder only |
 | — | Plugin under Vodka | Phase 2 | not done |
 | — | Two real game clients | Phase 2 | not done |
 

@@ -19,6 +19,12 @@ Each file below names its origin in its module comment.
 
 The test helpers in those files that came across are adapted the same way.
 
+From **Vodka** (GPL-3.0-or-later), commit `ad61e45734ef790fe2de3f16e425eb566e48fc2d`:
+
+| ViceMP file | Origin | What changed |
+|-------------|--------|--------------|
+| `scripts/vodka-test.ps1` | `launcher/src-tauri/src/process.rs` `prepare_command` | Re-expressed in PowerShell: same command and `LARP_*` variables for Play, with data, cache, mods and keybinds pointed at ViceMP's portable folder; MFG unlocker left out |
+
 ## Facts taken from other projects (no code)
 
 | Fact | Source |

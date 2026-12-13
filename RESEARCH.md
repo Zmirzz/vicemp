@@ -93,8 +93,29 @@ Not used: any leaked source, game files, SDK binaries or keys.
   `cacheDir`) and passes `dataDir` to `vodka.exe` as `LARP_DATA_DIR`; on the machine examined,
   saves were in `%APPDATA%\app.skuza.vodka\data\<title id>\saves`. Found by reading that file
   and the strings in the installed binaries, not in the Vodka source above.
-- **Consequence**: setting `LARP_DATA_DIR`, `LARP_CACHE_DIR` and `LARP_MODS_DIR` to ViceMP's own
-  portable folders gives a run its own saves, settings and cache without touching the player's. ViceMP tests always run that way
+- **[fact]** The Vodka launcher does not just run `vodka.exe`: its Play builds
+  `vodka.exe run <game>\game_scarlett_master.exe --execute --console <c> [--stream-budget N]
+  [--card-budget N] -- [-skipToIIS]` and about 30 `LARP_*` variables from its settings
+  (`launcher/src-tauri/src/process.rs` `prepare_command`), including `LARP_SHADER_REPLACE`, the
+  upscaler DLL folders, `LARP_RESOLUTION`, `LARP_OWNED` (DLC) and `LARP_XESS_FG` (read from the
+  data folder's `settings.ini`). Keybinds: `paths.bindings`, else `<gameDir>\bindings.ini`,
+  which the launcher creates when missing.
+- **[fact]** Vodka reads keybinds from `LARP_MNK_BINDINGS`; when unset it uses a `bindings.ini`
+  beside `vodka.exe` (or its package root) or `%LOCALAPPDATA%\larp`, **creates defaults** where
+  none exists and **saves in-game rebinds** to that file (`crates/larp-hle/src/modules/gameinput/mnk.rs`
+  `resolve_bindings_path`, `store`, `save_edit`). A run that must not touch a player's setup
+  therefore has to set it.
+- **[fact]** Vodka ignores, with a log line, unknown keys and invalid values in `settings.ini`
+  (`crates/larp-hle/src/settings.rs`).
+- **[fact]** LarpCity (larpcity/larp `3c9c2d91832adafb3d9b4cf4d9862a4641aec44b`, newer than the
+  commit in §1): data in `LARP_DATA_DIR`, else `%LOCALAPPDATA%\larp\data`
+  (`crates/larp-core/src/config.rs`); its launcher scripts set `LARP_DATA_DIR=<Larp root>\data`
+  (`docs/launchers`); settings in `<data>\7952987A\settings.ini`; keybinds in its own
+  `controls.ini` format (`docs/controls-and-input.md`), not Vodka's `bindings.ini`.
+- **Consequence**: setting `LARP_DATA_DIR`, `LARP_CACHE_DIR`, `LARP_MODS_DIR` and
+  `LARP_MNK_BINDINGS` to ViceMP's own
+  portable folders gives a run its own saves, settings, keybinds and cache without touching
+  the player's; their settings can be imported by copying (`scripts/import-settings.ps1`). ViceMP tests always run that way
   (`scripts/vodka-test.cmd`), and the plugin refuses multiplayer otherwise.
 
 ## 4. ReVIvedMP (prior art, partly ported)
