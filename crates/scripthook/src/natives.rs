@@ -8,7 +8,8 @@
 //!   reference pushed as two cells (`lo`, `hi`); a vector3 comes back as x, y, z (+ padding) in
 //!   two cells; a bool argument is 1 or 0; a signed int is sign-extended.
 //! - `src/core/core_main.cpp` `ApiNativeCall`: outside a tick or script callback the host refuses
-//!   the call and returns zeroed cells, never null.
+//!   the call and returns zeroed cells, never null. Both buffers it can return hold four cells
+//!   (`g_zero[4]`, `core_main.cpp:120`; `ret_[4]`, `core/invoker.h:148`), so reading two is safe.
 //!
 //! Which natives exist and what they mean comes from ScriptHook VI's native table for the build
 //! (`shvi\natives\1794606036.json`, bundled). ViceMP checks each with `native_exists` before use.
