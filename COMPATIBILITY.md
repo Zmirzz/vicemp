@@ -14,14 +14,14 @@ with a reproducible test and a recorded result. Nothing game-side is verified ye
 
 | Host | Version | Status |
 |------|---------|--------|
-| Vodka | v0.7.0 (`ad61e457`) | Target. Loading mechanism read in source; **`vicemp.dll` not yet run under it** |
+| Vodka | v0.7.0 (`ad61e457`) | Target. `vicemp.dll` loads and identifies the build (§5, 2026-12-13) |
 | larp / LarpCity / VIper | — | Not targeted |
 
 ## 3. Game capabilities (`crates/game-api`, `Capability`)
 
 | Capability | Vodka adapter | Evidence |
 |------------|---------------|----------|
-| DetectBuild | **yes** | Unit tests on PE parsing (`crates/vodka-adapter/src/pe.rs`); not yet run against a real Vodka process |
+| DetectBuild | **yes** | Unit tests on PE parsing (`crates/vodka-adapter/src/pe.rs`); run under Vodka 0.7.0 with build 1.0.2.1 on 2026-12-13 (§5) |
 | GameThreadTick | no | `look_pull` (RVA 0xE4E3D0) is hooked by Vodka by default (RESEARCH.md §3.2); pad-input site 0x01BAE8B0 unverified |
 | everything else (read local player, create/move/delete peds, vehicles, objects, time, weather, …) | no | Nothing verified |
 
@@ -45,7 +45,7 @@ Toolchain: stable Rust ≥ 1.85 (edition 2024).
 | 2026-12-13 | Test launcher isolates saves | `scripts/vodka-test.cmd` with a stand-in `vodka.exe` that prints its arguments and environment | `LARP_DATA_DIR`/`LARP_CACHE_DIR`/`LARP_MODS_DIR` set to `portable\` (overriding the environment), launcher settings read only for `vodka.exe` and the game, marker written, arguments passed unchanged, refuses when `vicemp.dll` is in Vodka's `mods\`. Not yet run with the real Vodka |
 | 2026-12-13 | Test launcher matches the Vodka launcher's Play | `vodka-test.cmd -DryRun` on a real Vodka 0.7.0 launcher setup, compared with `prepare_command` | same command and options; data, cache, mods, keybinds in `portable\`. Not yet started for real |
 | 2026-12-13 | Settings import | `import-settings.ps1` in a sandbox (Vodka with cache, re-run, `-Force`, LarpCity, refusal) and on a real Vodka setup | copies verified by hash; source files unchanged; LarpCity path tested with a synthetic folder only |
-| — | Plugin under Vodka | Phase 2 | not done |
+| 2026-12-13 | **Plugin under Vodka** (ROADMAP Phase 2 step 1) | `scripts\vodka-test.cmd` on Windows 11, Vodka 0.7.0 runtime, build 1.0.2.1, portable data/cache/mods/keybinds | Vodka loaded `vicemp.dll` from `portable\mods`; the plugin found `larp-image-b99f876b74d4a77f.dll` after 1.6 s, identified Xbox Series 1.0.2.1 (PE timestamp 0x6af783d4, size 0xb06d000), reported only DetectBuild and stopped as designed. Vodka used only the portable folders; the player's real saves and settings were byte-identical afterwards. Vodka's own features not yet checked by playing |
 | — | Two real game clients | Phase 2 | not done |
 
 Simulated and mock-backed results show the network platform works. They are **not** evidence
