@@ -1,0 +1,49 @@
+# Compatibility
+
+What runs where, and what has been verified, with how. A capability is listed as verified only
+with a reproducible test and a recorded result. Nothing game-side is verified yet.
+
+## 1. Game builds
+
+| Build | Identity | Status |
+|-------|----------|--------|
+| Xbox Series 1.0.2.1 | BLAKE3 `b99f876b74d4a77f…`, PE timestamp 0x6AF783D4, SizeOfImage 0x0B06D000 | Recognised by `vodka-adapter`; no capability beyond detection |
+| Anything else | — | Refused (`UnsupportedBuild`); the server refuses mismatched clients by default |
+
+## 2. Hosts
+
+| Host | Version | Status |
+|------|---------|--------|
+| Vodka | v0.7.0 (`ad61e457`) | Target. Loading mechanism read in source; **`vicemp.dll` not yet run under it** |
+| larp / LarpCity / VIper | — | Not targeted |
+
+## 3. Game capabilities (`crates/game-api`, `Capability`)
+
+| Capability | Vodka adapter | Evidence |
+|------------|---------------|----------|
+| DetectBuild | **yes** | Unit tests on PE parsing (`crates/vodka-adapter/src/pe.rs`); not yet run against a real Vodka process |
+| GameThreadTick | no | `look_pull` (RVA 0xE4E3D0) is hooked by Vodka by default (RESEARCH.md §3.2); pad-input site 0x01BAE8B0 unverified |
+| everything else (read local player, create/move/delete peds, vehicles, objects, time, weather, …) | no | Nothing verified |
+
+The adapter returns `Unsupported` for all of them; the client logs each once and continues.
+
+## 4. Platform
+
+| Component | Windows x64 | Linux x64 |
+|-----------|-------------|-----------|
+| Server, bot, tests | built and tested locally | expected to work (no platform code); CI job configured, not yet run |
+| Client plugin `vicemp.dll` | builds | not applicable (`vodka-adapter` reports UnsupportedPlatform) |
+
+Toolchain: stable Rust ≥ 1.85 (edition 2024).
+
+## 5. Verification record
+
+| Date | What | How | Result |
+|------|------|-----|--------|
+| 2026-12-13 | Workspace tests | `cargo test --workspace` on Windows 11 | all pass |
+| 2026-12-13 | Two clients over real UDP | release server on 127.0.0.1:7788, `vicemp-bot --count 2 --seconds 12` (mock game) | both joined, each saw the other, both left with reason QUIT |
+| — | Plugin under Vodka | Phase 2 | not done |
+| — | Two real game clients | Phase 2 | not done |
+
+Simulated and mock-backed results show the network platform works. They are **not** evidence
+that anything works in the game.

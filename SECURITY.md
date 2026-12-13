@@ -1,0 +1,58 @@
+# Security
+
+## Reporting
+
+Report vulnerabilities privately through the repository's security advisory page, not in public
+issues. Include a reproduction. There is no bounty.
+
+## Threat model
+
+Servers are run by anyone; clients connect to servers they may not trust; anyone on the
+internet can send datagrams to a server. So:
+
+1. **Every datagram and every client-reported value is untrusted.** Both sides.
+2. **A server must never be able to run code on a client.** Clients never load native binaries,
+   scripts or other code delivered by a server. When resources exist (Phase 3), client-side
+   scripts will run sandboxed with explicit permissions and resource limits, and native code will
+   never be downloadable.
+3. **No contact with official services.** ViceMP never talks to Rockstar or Xbox services, and
+   Vodka keeps the title offline (RESEARCH.md §3.3).
+
+## What is enforced today
+
+| Area | Measure | Where |
+|------|---------|-------|
+| Parsing | Size cap 1200 bytes; exact-length decode; never panics (fuzz-style tests); non-finite floats, control characters, unknown kinds/flags/events rejected | `crates/protocol` |
+| Values | Coordinates ≤ 1e6, speed ≤ 1000 m/s, quaternion renormalised, unknown flag bits rejected, ids ≠ 0 | `crates/protocol/src/types.rs` |
+| Authority | Only an entity's owner may update it; clients cannot create, destroy or reassign entities | `apps/server`, `crates/entities` |
+| Rate limits | Per-player packet token bucket; global Hello bucket; pending password challenges capped at 256 | `apps/server` |
+| Memory | Reliable send queue capped (overflow disconnects); receive window and reorder buffer bounded; entity count capped | `crates/transport`, `crates/entities` |
+| Sessions | Random non-zero session id per join; packets with the wrong session dropped | `apps/server` |
+| Bandwidth | Per-player send budget per second | `apps/server` |
+| Client | Logs and ignores malformed server data; refuses unknown game builds | `crates/client-core`, `crates/vodka-adapter` |
+
+## Known weaknesses (accepted for now, tracked in ROADMAP)
+
+- **No encryption or integrity protection.** Traffic can be read and, by an on-path attacker,
+  modified or injected. Do not reuse valuable passwords as server passwords.
+- **Session hijack by address spoofing** is possible for an attacker who can spoof the client's
+  source address and learn the session id (it travels in clear).
+- **Password proof** is `SHA-256(password ‖ salt)` with a per-attempt salt. It keeps the
+  password off the wire but an observer can brute-force weak passwords offline from one exchange.
+  The salt comes from std's randomly keyed SipHash, which is unpredictable enough for a salt but
+  is not a CSPRNG. A real key exchange (e.g. Noise) is a Phase 4 item.
+- **Amplification**: a Hello is at least 67 bytes. Challenge (36 bytes) is smaller; a Refuse
+  carries readable text and can be up to ~1.5× the Hello (e.g. the build-mismatch text); Welcome
+  and its join events are sent only after every check passes. Hellos are globally rate-limited,
+  which bounds the reflected traffic, but a spoofed-source flood still gets replies.
+- **Plausibility over time** (teleports, impossible speeds between updates) is not checked; only
+  each value is. Owners can move their own entities anywhere within bounds.
+- **Name impersonation**: names are unique only ignoring ASCII case, and Unicode look-alikes are
+  allowed.
+
+## Rules for contributors
+
+- No `unsafe` without a `SAFETY:` comment; `unsafe_op_in_unsafe_fn` is denied workspace-wide.
+- New wire fields come with bounds and a test that malformed input is rejected.
+- No code path may load or execute data received from the network.
+- Never commit game files, keys, tokens or SDK binaries.

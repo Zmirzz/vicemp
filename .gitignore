@@ -1,0 +1,5 @@
+/target/
+/.refs/
+*.log
+*.pdb
+/server/data/

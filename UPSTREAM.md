@@ -1,0 +1,42 @@
+# Upstream code and attribution
+
+ViceMP is GPL-3.0-or-later (`LICENSE`). This file lists every piece of code adapted from
+another project, and every project used as a reference without taking code.
+
+## Code adapted into ViceMP
+
+From **ReVIvedMP** (GPL-3.0-or-later), commit `60ea182faa435df8e221008595c40b3746dcb779`.
+Each file below names its origin in its module comment.
+
+| ViceMP file | Origin | What changed |
+|-------------|--------|--------------|
+| `crates/transport/src/connection.rs` | `crates/revived-net/src/conn.rs` | Events are opaque bytes, plain FIFO (upstream's gameplay priority list removed); receive window and out-of-order buffer bounded; send queue capped at 1024 (`QueueFull`); `build_detached` |
+| `crates/transport/src/seq.rs` | `crates/revived-net/src/seq.rs` | Unchanged algorithm (wrapping `u16` comparison) |
+| `crates/transport/src/clock.rs` | `crates/revived-net/src/clock.rs` | Same estimator (lowest round trip of the last 8 Ping/Pong samples) |
+| `crates/transport/src/interp.rs` | `crates/revived-net/src/interp.rs` | One generic `TransformState` instead of separate player and vehicle states; rotation by quaternion nlerp instead of per-angle lerp |
+| `crates/protocol/src/codec.rs` | `crates/revived-proto/src/codec.rs` | Rejects non-finite floats and control characters; `u16` blobs |
+| `crates/protocol/src/packet.rs` | `crates/revived-proto/src/packet.rs` | Framing idea (header seq/ack/ack-bits + reliable part) only; new magic `VMP1`, session field, new messages |
+
+The test helpers in those files that came across are adapted the same way.
+
+## Facts taken from other projects (no code)
+
+| Fact | Source |
+|------|--------|
+| Build 1.0.2.1 identity (BLAKE3, PE timestamp, image size) | VIper `crates/viper-layout/src/game.rs` @ `b871b44a`; Vodka `crates/larp-hle/src/mouselook.rs` @ `ad61e457` |
+| Image naming `larp-image-<16 hex>.dll` | Vodka `crates/larp-loader/src/prepare.rs` @ `ad61e457` |
+| Plugin loading from `mods\` | Vodka `apps/larp/src/mods.rs` @ `ad61e457` |
+
+These are recorded in `crates/game-api/src/builds.rs` and `RESEARCH.md`.
+
+## References only (no code, no data)
+
+open.mp `2b4a69dd`, mtasa-blue `c68c079a`, FiveM `38533233` (whose licence forbids reuse),
+ScriptHook VI `013488cf`, 4PlayersCoop `2c2bd785`, larpcity/larp `302350cd`.
+
+## Rules for adding upstream code
+
+1. Only from licences compatible with GPL-3.0-or-later.
+2. Name the origin (repository, path, commit) in the file's module comment and add a row here.
+3. Never copy from FiveM, leaked sources, or anything whose licence is unclear.
+4. Never commit game files, SDK binaries, keys, or data extracted from the game.

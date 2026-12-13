@@ -1,0 +1,59 @@
+# Roadmap
+
+Each phase ends with acceptance criteria checked on real hardware and recorded in
+COMPATIBILITY.md §5. A phase is not done because tests with simulated clients pass.
+
+## Phase 0: audit — done (2026-12-13)
+
+RESEARCH.md, ARCHITECTURE.md, UPSTREAM.md, COMPATIBILITY.md, SECURITY.md, CONTRIBUTING.md,
+AGENTS.md. Decision: separate workspace, transport ported from ReVIvedMP.
+
+## Phase 1: foundation — done (2026-12-13)
+
+- [x] Cargo workspace, GPL-3.0-or-later, attribution
+- [x] Protocol v1 with validation and fuzz-style tests; spec in `docs/protocol/wire-v1.md`
+- [x] Transport (acks, reliable ordered events, clock sync, interpolation)
+- [x] Entity registry, ownership, orphan migration, interest grid
+- [x] Sans-IO dedicated server with TOML config, rate limits, timeouts, metrics
+- [x] `GameApi` boundary with capabilities; test-only mock
+- [x] Vodka adapter: image detection and build identification (unit-tested; not yet run under Vodka)
+- [x] Client session core; client plugin skeleton (`vicemp.dll`)
+- [x] Simulated-client integration tests; UDP bot; real-UDP smoke test
+- [x] CI: fmt, clippy, tests on Windows and Linux; mock kept out of the plugin
+
+## Phase 2: first real session (next)
+
+Steps, in order, each recorded before the next:
+
+1. Run `vicemp.dll` under Vodka v0.7.0 with build 1.0.2.1; confirm it loads, finds the image and
+   logs the build. Confirm Vodka's own features still work.
+2. Confirm a plugin socket reaches a server on another machine (RESEARCH.md §3.3 assumption).
+3. Find a game-thread tick that does not conflict with Vodka (§3.2): either a site Vodka does
+   not hook, verified once-per-frame, or a hook-chaining agreement with Vodka upstream.
+4. Investigate a native-call host as a Vodka plugin (RESEARCH.md §5). Prefer named, checkable
+   natives over raw addresses.
+5. Verify, one at a time: read local player position/rotation; create a remote ped; move it;
+   delete it. Each becomes a `Capability` only with a reproducible test.
+
+Acceptance: the plugin loads under Vodka; two real clients on two machines see each other;
+position and rotation sync; disconnecting removes the remote player; a client on another
+protocol version is refused with a readable reason; 15 minutes without crash or leak; results
+recorded with versions, settings and logs.
+
+## Phase 3: resources and scripting
+
+Server resources (manifest, start/stop, events), scripting runtime chosen between Lua 5.4 and
+Luau (RESEARCH.md §7), permissions and per-resource CPU/memory limits, server-side first.
+Client scripts only sandboxed, never native.
+
+## Phase 4: hardening
+
+Encryption and authenticated sessions (Noise or similar); plausibility checks over time;
+snapshot priority accumulation so far entities do not starve; delta compression; server query
+protocol; Ctrl+C handling; long-run soak tests.
+
+## Later, only when the above holds
+
+Optional master server (direct connect stays first-class), vehicles and more entity kinds as
+capabilities are verified, launcher (Tauri). Not planned: gameplay systems in the platform
+itself (roleplay, economy, jobs, inventory, progression), official-service integration.

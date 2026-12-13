@@ -1,0 +1,119 @@
+# ViceMP architecture
+
+ViceMP is a general-purpose multiplayer platform: a dedicated server, a client plugin and a
+wire protocol. It is not a gamemode. Gameplay (roleplay, economy, missions, anything else)
+belongs to server resources, which do not exist yet (ROADMAP Phase 3).
+
+Status markers used here: **[built]** exists and is tested; **[designed]** decided but not
+written; **[open]** not decided.
+
+## 1. Decisions
+
+| # | Decision | Why |
+|---|----------|-----|
+| D1 | **Separate workspace**, not a fork of ReVIvedMP. Transport pieces ported with attribution. | ReVIvedMP is a co-op build whose protocol, ids and limits (u8 players, 16 max, robbery/wanted events) are gameplay-shaped, and whose client reaches the game through 8k lines of direct `viper-rt` calls and global mailboxes. Its sans-IO transport is good and small. RESEARCH.md §4. |
+| D2 | **GPL-3.0-or-later.** | The ported code (ReVIvedMP) and the host (Vodka/larp) are GPL-3.0-or-later. |
+| D3 | **Sans-IO cores.** Server, client session and transport take bytes + time, return bytes. | Deterministic tests with a virtual clock, latency and loss; no sockets or threads in logic. |
+| D4 | **Server authority over existence, ownership, interest, time; owners simulate.** | The game simulates physics on the client; the server cannot. §5. |
+| D5 | **All game access through `GameApi`**, capability-gated, with explicit `Unsupported`. | Only verified operations get implemented; everything else fails loudly. §4. |
+| D6 | **No game access is implemented yet.** The Vodka adapter only identifies the build. | No hook or native has been verified under Vodka by this project. COMPATIBILITY.md. |
+| D7 | **Std UDP, no Tokio** in the server for now. | One socket, one loop; Tokio adds nothing until there is concurrent I/O (HTTP query, master server). Revisit then. |
+| D8 | **Scripting deferred** (Lua 5.4 vs Luau undecided). | No gameplay surface to script until Phase 2 is proven. RESEARCH.md §7. |
+
+## 2. Components
+
+```
+                     ┌──────────── dedicated server (apps/server) ─────────────┐
+                     │ main.rs: UdpSocket loop, config, stdin, metrics          │
+                     │ lib.rs : Server (sans-IO)                                │
+                     │   sessions ─ handshake ─ rate limits ─ timeouts          │
+                     │   entities::Registry ─ InterestGrid ─ snapshots          │
+                     └───────────────▲───────────────────────────┬─────────────┘
+                                     │ UDP, protocol v1          │
+┌────────────────────────────────────┴───────────────────────────▼─────────────┐
+│ client plugin vicemp.dll (apps/client), loaded by Vodka from mods\           │
+│  network thread: client-core::ClientSession (sans-IO) + UdpSocket  [designed]│
+│  game thread   : GameThreadQueue → GameApi impl                    [designed]│
+│  today         : waits for the title image, identifies the build, logs [built]│
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Crate | Role | Status |
+|-------|------|--------|
+| `crates/protocol` | Wire types, codec, packet framing, events, validation | built |
+| `crates/transport` | Connection (acks, reliable ordered events), clock sync, interpolation, token bucket | built (ported) |
+| `crates/entities` | Entity registry, ownership, orphan migration, interest grid | built |
+| `crates/game-api` | `GameApi` trait, capabilities, known builds, game-thread job queue | built |
+| `crates/game-api-mock` | **Test-only** fake game | built |
+| `crates/vodka-adapter` | Detects the Vodka-mapped title image and reads its PE identity | built (Windows) |
+| `crates/client-core` | Client session state machine driving a `GameApi` | built, tested against the mock only |
+| `apps/server` | Dedicated server binary + sans-IO core | built |
+| `apps/client` | `vicemp.dll` plugin entry point | built; never run under Vodka by this project |
+| `tools/bot` | Simulated UDP clients backed by the mock | built |
+| `tests/integration` | Multi-client simulations (virtual clock, latency, loss) | built |
+
+## 3. Threads (client)
+
+- `DllMain` does nothing but `CreateThread`. Loader-lock rules forbid more.
+- The plugin thread waits (up to 10 minutes) for Vodka to map `larp-image-*.dll`, then identifies it.
+- **[designed]** A network thread owns the socket and `ClientSession`. It never touches game
+  memory. Everything game-side becomes a job on `GameThreadQueue`.
+- **[designed]** A game-thread tick drains the queue with a time budget (at least one job per run
+  so the queue always moves). Where that tick comes from is **[open]**: the obvious site
+  (`look_pull`, RVA 0xE4E3D0) is already hooked by Vodka. COMPATIBILITY.md §3.
+- Nothing blocks in frame-critical code: the queue is bounded and non-blocking; a full queue
+  drops the job with an error.
+
+## 4. GameApi rules
+
+`crates/game-api/src/lib.rs`. Every adapter:
+
+1. Reports a `CapabilitySet`. A capability is set only when the operation is verified on the
+   detected build by a reproducible test (COMPATIBILITY.md records it).
+2. Returns `GameError::Unsupported` for everything else. The trait's default methods already do.
+3. Refuses unknown builds (`UnsupportedBuild`) instead of guessing addresses.
+4. Runs game calls only on the game thread; callers on other threads go through `GameThreadQueue`.
+5. Never loads code delivered by a server.
+
+`client-core` checks capabilities before calling and logs each `Unsupported` once, so a client
+on an incomplete adapter joins, receives state and keeps working with whatever the game supports.
+
+## 5. Authority
+
+- **Server-owned**: sessions, player ids, the entity registry (ids, kind, model, world),
+  ownership, interest, world time, weather. Clients cannot create or destroy entities.
+- **Owner-simulated**: each entity has exactly one owner, the server or a player. A player's
+  character is always owned by that player. The owner's client simulates the entity in its game
+  and sends StateUpdate; the server accepts state **only from the owner**, validates every field
+  (finite, bounded coordinates and speed, normalised rotation, known flags) and relays it.
+- **Server-owned entities with no simulator** (orphans): every second the server offers each one
+  to the nearest player in the same world within `interest_radius` who has reported a state; that player becomes owner.
+- **Leaving**: a player's character is destroyed; everything else they owned becomes an orphan.
+- **Not yet enforced** (ROADMAP Phase 4): plausibility over time (teleport/speed checks between
+  updates), per-entity world consistency. The server validates each value, not each trajectory.
+
+## 6. Replication
+
+- Reliable ordered events: joins, leaves, spawns, despawns, ownership, time, weather.
+- Unreliable snapshots: newest state of each visible entity, nearest first, within a per-player
+  byte budget (`max_send_bytes_per_second`). Far entities can starve when the budget is tight;
+  priority accumulation is ROADMAP Phase 4.
+- Interest: a uniform grid; an entity is visible within `interest_radius` in the same world, up
+  to `max_visible_entities`. Leaving range despawns it for that client.
+- Clients interpolate remote entities ~100 ms behind using the clock offset from Ping/Pong
+  (`transport::interp`, nlerp for rotation).
+
+## 7. Server operation
+
+- Configuration: `server/server.toml` (every key optional, unknown keys refused).
+- Logging: `tracing`, `RUST_LOG` filter. A metrics line every 30 s (packets and bytes in/out,
+  malformed, rate-limited, rejected updates, refusals, joins, leaves).
+- Shutdown: `quit`/`exit` on stdin sends Bye to every player. EOF on stdin does not stop the
+  server, so it can run detached. There is no Ctrl+C handler yet: Ctrl+C ends the process and
+  clients notice by timeout.
+- Direct connect is the only discovery. A master server, if ever built, stays optional (ROADMAP).
+
+## 8. What is deliberately absent
+
+Launcher, master server, resources/scripting, voice, chat UI, vehicles/weapons sync, any
+gameplay system, encryption. Each has a ROADMAP entry or a SECURITY.md note.
