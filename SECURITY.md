@@ -58,6 +58,11 @@ use (`save_isolation`, RESEARCH.md §3.4).
   which bounds the reflected traffic, but a spoofed-source flood still gets replies. A Query must
   be 512 bytes and its Info answer is cut to fit 512, so queries amplify nothing; they are
   rate-limited separately (`[query]`).
+- **Pings are told to every player** (wire event 16), and shown on the console and to scripts.
+  They say roughly how far each player is from the server; set `network.pings_every_ms = 0` to
+  stop sending them to clients. A ping is measured with the client's help (its Pong) and is
+  never used for a decision: a client can delay its answers to look slower, and cannot look
+  faster than its real round trip except by guessing the server's exact microsecond timestamp.
 - **Queries reveal player names** to anyone who asks. Set `query.player_names = false` to keep
   them private, or `query.enabled = false` to answer nothing.
 - **Plausibility over time** is checked only for players' own characters' movement

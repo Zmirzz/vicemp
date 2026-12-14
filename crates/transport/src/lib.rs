@@ -1,5 +1,5 @@
 //! ViceMP transport: sequencing, acks and reliable ordered events ([`Connection`]), NTP-style
-//! clock sync ([`ClockSync`]), snapshot interpolation ([`InterpBuffer`]) and rate limiting
+//! clock sync ([`ClockSync`]), smoothed round trips ([`RttEstimator`]), snapshot interpolation ([`InterpBuffer`]) and rate limiting
 //! ([`TokenBucket`]).
 //!
 //! Nothing here does I/O or reads a clock: callers pass times in microseconds and own their
@@ -11,11 +11,13 @@ mod bucket;
 mod clock;
 mod connection;
 mod interp;
+mod rtt;
 mod seq;
 
 pub use bucket::TokenBucket;
 pub use clock::{ClockSync, Sample};
 pub use connection::{Connection, MAX_QUEUED, QueueFull, Received, Stats};
 pub use interp::{DEFAULT_DELAY_US, DEFAULT_MAX_EXTRAPOLATION_US, InterpBuffer, SampleKind};
+pub use rtt::RttEstimator;
 pub use seq::{seq_diff, seq_newer};
 pub use vicemp_protocol as protocol;

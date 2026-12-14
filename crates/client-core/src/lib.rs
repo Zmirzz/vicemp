@@ -110,6 +110,18 @@ pub struct ChatLine {
 /// Chat lines kept until the game side takes them.
 pub const CHAT_KEEP: usize = 100;
 
+/// One row of the scoreboard ([`ClientSession::scoreboard`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScoreRow {
+    pub id: PlayerId,
+    pub name: String,
+    /// Round trip in milliseconds: for this client its own clock-sync measurement (Ping/Pong), for
+    /// the others what the server last reported (event 16). `None` until known.
+    pub ping_ms: Option<u16>,
+    /// This client's own player.
+    pub me: bool,
+}
+
 pub struct ClientSession {
     cfg: ClientConfig,
     phase: Phase,
@@ -121,8 +133,12 @@ pub struct ClientSession {
     last_ping_us: Option<u64>,
     last_state_us: Option<u64>,
     last_heard_us: Option<u64>,
+    /// The `t0` of the server's last Ping, answered with a Pong on the next poll.
+    pong_owed: Option<u64>,
     my_entity: Option<NetId>,
     pub players: BTreeMap<PlayerId, String>,
+    /// Players' pings as the server last reported them, milliseconds.
+    pub pings: BTreeMap<PlayerId, u16>,
     pub entities: BTreeMap<NetId, RemoteEntity>,
     world_time: Option<(u16, u32)>,
     weather: Option<u32>,
@@ -156,8 +172,10 @@ impl ClientSession {
             last_ping_us: None,
             last_state_us: None,
             last_heard_us: None,
+            pong_owed: None,
             my_entity: None,
             players: BTreeMap::new(),
+            pings: BTreeMap::new(),
             entities: BTreeMap::new(),
             world_time: None,
             weather: None,
@@ -273,6 +291,8 @@ impl ClientSession {
         }
         match rx.msg {
             Message::Pong { t0, t1 } => self.clock.add(t0, t1, now_us),
+            // The server measures our round trip: answer on the next poll.
+            Message::Ping { t0 } => self.pong_owed = Some(t0),
             Message::Snapshot { server_time_us, entries } => {
                 for e in entries {
                     if let Some(r) = self.entities.get_mut(&e.id) {
@@ -291,6 +311,7 @@ impl ClientSession {
         self.phase = Phase::Joined { player };
         self.my_entity = None;
         self.players.clear();
+        self.pings.clear();
         // The new session respawns what is in our interest; drop the old representations.
         let handles: Vec<GameHandle> = self.entities.values().filter_map(|e| e.handle).collect();
         self.pending_destroy.extend(handles);
@@ -306,6 +327,14 @@ impl ClientSession {
             }
             Event::PlayerLeft { id, .. } => {
                 self.players.remove(&id);
+                self.pings.remove(&id);
+            }
+            Event::PlayerPings { entries } => {
+                for (id, ms) in entries {
+                    if self.players.contains_key(&id) {
+                        self.pings.insert(id, ms);
+                    }
+                }
             }
             Event::EntitySpawn { id, kind, model, owner, world, state } => {
                 if kind == EntityKind::Player && me.is_some() && owner == Owner::Player(me.unwrap()) {
@@ -418,6 +447,10 @@ impl ClientSession {
         }
 
         let mut sent_something = false;
+        if let Some(t0) = self.pong_owed.take() {
+            self.push(&mut out, Message::Pong { t0, t1: now_us });
+            sent_something = true;
+        }
         if self.last_ping_us.is_none_or(|t| now_us.saturating_sub(t) >= PING_EVERY_US) {
             self.last_ping_us = Some(now_us);
             self.push(&mut out, Message::Ping { t0: now_us });
@@ -458,6 +491,22 @@ impl ClientSession {
             }
         }
         out
+    }
+
+    /// Every player on the server, by id, with names and pings: what a scoreboard shows. Empty
+    /// before joining.
+    pub fn scoreboard(&self) -> Vec<ScoreRow> {
+        let Some(me) = self.joined() else { return Vec::new() };
+        let own = self.rtt_us().map(|us| ((us + 500) / 1000).min(u16::MAX as u64) as u16);
+        self.players
+            .iter()
+            .map(|(id, name)| ScoreRow {
+                id: *id,
+                name: name.clone(),
+                ping_ms: if *id == me { own.or(self.pings.get(id).copied()) } else { self.pings.get(id).copied() },
+                me: *id == me,
+            })
+            .collect()
     }
 
     /// Chat lines received since the last call, oldest first.

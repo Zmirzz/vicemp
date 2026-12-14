@@ -14,6 +14,9 @@ pub const MAX_SAY: usize = 150;
 /// Longest chat line the server sends, bytes of UTF-8.
 pub const MAX_CHAT: usize = 200;
 
+/// Most entries in one [`Event::PlayerPings`]; the server splits longer lists over several.
+pub const MAX_PING_ENTRIES: usize = 255;
+
 /// Why a player left, as told to the others.
 pub mod leave_reason {
     pub const QUIT: u8 = 1;
@@ -103,6 +106,12 @@ pub enum Event {
         from: Option<PlayerId>,
         text: String,
     },
+    /// s→c: players' round-trip times as the server measured them, milliseconds (65535 = that or
+    /// more). Players not measured yet are left out; a list longer than [`MAX_PING_ENTRIES`] comes
+    /// in several events.
+    PlayerPings {
+        entries: Vec<(PlayerId, u16)>,
+    },
 }
 
 /// Largest health value accepted. Far above what the game uses (200 for a player); it only keeps
@@ -150,6 +159,7 @@ const T_TELEPORT: u16 = 12;
 const T_SET_HEALTH: u16 = 13;
 const T_SAY: u16 = 14;
 const T_CHAT: u16 = 15;
+const T_PLAYER_PINGS: u16 = 16;
 
 impl Event {
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -228,6 +238,17 @@ impl Event {
                 w.u16(from.map_or(0, |p| p.0));
                 w.str(text, MAX_CHAT);
             }
+            Event::PlayerPings { entries } => {
+                if entries.len() > MAX_PING_ENTRIES {
+                    return Err(Error::BadValue("too many ping entries"));
+                }
+                w.u16(T_PLAYER_PINGS);
+                w.u8(entries.len() as u8);
+                for (id, ms) in entries {
+                    w.u16(id.0);
+                    w.u16(*ms);
+                }
+            }
         }
         if w.buf.len() > MAX_EVENT_LEN {
             return Err(Error::TooBig(w.buf.len()));
@@ -299,6 +320,14 @@ impl Event {
                 };
                 Event::Chat { from, text: r.str(MAX_CHAT)? }
             }
+            T_PLAYER_PINGS => {
+                let n = r.u8()? as usize;
+                let mut entries = Vec::with_capacity(n);
+                for _ in 0..n {
+                    entries.push((player(&mut r)?, r.u16()?));
+                }
+                Event::PlayerPings { entries }
+            }
             t => return Err(Error::UnknownEvent(t)),
         };
         r.finish()?;
@@ -350,6 +379,8 @@ mod tests {
             Event::Say { text: "hello, Vice City ünïcode".into() },
             Event::Chat { from: Some(PlayerId(4)), text: "hi".into() },
             Event::Chat { from: None, text: "Server restarting in 5 minutes".into() },
+            Event::PlayerPings { entries: vec![(PlayerId(1), 42), (PlayerId(7), u16::MAX)] },
+            Event::PlayerPings { entries: vec![] },
         ]
     }
 
@@ -414,6 +445,23 @@ mod tests {
         w.u16(T_SET_HEALTH);
         w.u16(MAX_HEALTH + 1);
         assert!(Event::decode(&w.buf).is_err());
+    }
+
+    #[test]
+    fn ping_lists_are_bounded() {
+        let full: Vec<(PlayerId, u16)> = (1..=MAX_PING_ENTRIES as u16).map(|i| (PlayerId(i), i)).collect();
+        let bytes = Event::PlayerPings { entries: full.clone() }.encode().unwrap();
+        assert!(bytes.len() <= MAX_EVENT_LEN);
+        assert_eq!(Event::decode(&bytes).unwrap(), Event::PlayerPings { entries: full.clone() });
+        let mut over = full;
+        over.push((PlayerId(999), 1));
+        assert!(Event::PlayerPings { entries: over }.encode().is_err());
+        let mut w = Writer::new();
+        w.u16(T_PLAYER_PINGS);
+        w.u8(1);
+        w.u16(0);
+        w.u16(10);
+        assert!(Event::decode(&w.buf).is_err(), "player id 0");
     }
 
     #[test]

@@ -38,6 +38,10 @@ max_visible_entities = 128
 # Players joined at once from one IP address (several players behind one home router count
 # together); more are refused with TooManyFromAddress. 0: no limit.
 max_players_per_address = 4
+# Every player is sent everyone's ping (round trip in ms, from the server's Ping/Pong each second)
+# this often, for the scoreboard; 0 never sends it. Console `players` and scripts' `ping` work
+# either way.
+pings_every_ms = 2000
 
 [world]
 time = "12:00"

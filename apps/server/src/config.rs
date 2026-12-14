@@ -132,6 +132,8 @@ pub struct NetworkSection {
     pub max_visible_entities: usize,
     /// Players joined at once from one IP address; 0 is no limit.
     pub max_players_per_address: u16,
+    /// How often every player is sent everyone's ping (wire event 16), milliseconds; 0 never.
+    pub pings_every_ms: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -223,6 +225,7 @@ impl Default for NetworkSection {
             interest_radius: 300.0,
             max_visible_entities: 128,
             max_players_per_address: 4,
+            pings_every_ms: 2000,
         }
     }
 }
@@ -265,6 +268,9 @@ impl Config {
         }
         if !(self.network.interest_radius.is_finite() && self.network.interest_radius > 0.0) {
             return Err("network.interest_radius must be positive".into());
+        }
+        if self.network.pings_every_ms != 0 && self.network.pings_every_ms < 500 {
+            return Err("network.pings_every_ms must be 0 (never) or at least 500".into());
         }
         if self.network.max_packets_per_second == 0 || self.network.max_hellos_per_second == 0 {
             return Err("network packet limits must be positive".into());
@@ -442,6 +448,7 @@ mod tests {
     fn example_file_parses() {
         let cfg = Config::parse(include_str!("../../../server/server.toml")).unwrap();
         assert_eq!(cfg.server.tick_rate, 20);
+        assert_eq!(cfg.network, NetworkSection::default());
         assert_eq!(cfg.start_minutes().unwrap(), 12 * 60);
     }
 
@@ -458,6 +465,8 @@ mod tests {
         assert!(Config::parse("[world]\ntime = \"25:00\"").is_err());
         assert!(Config::parse("[combat]\nmax_range = 0").is_err());
         assert!(Config::parse("[world]\nweather = \"not a name\"").is_err());
+        assert!(Config::parse("[network]\npings_every_ms = 100").is_err());
+        assert_eq!(Config::parse("[network]\npings_every_ms = 0").unwrap().network.pings_every_ms, 0);
         assert!(Config::parse("[game]\nrequired_build = \"\"").unwrap().required_build().is_none());
     }
 

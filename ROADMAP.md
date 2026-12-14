@@ -103,6 +103,11 @@ Client scripts only sandboxed, never native.
       with the real server and simulated players; no wire change
 - [ ] Chat box in the game: built on ScriptHook VI's `UI_DRAW_TEXT` / `UI_DRAW_RECT` draw list,
       keyboard callback and `input_block` (with `notify` as a fallback); not run yet
+- [x] Player pings (protocol 3 event 16; server Ping/Pong, smoothed): console `players`, scripts'
+      `ping`, sent to every client every `network.pings_every_ms`. Tested with the real server and
+      simulated players
+- [ ] Scoreboard in the game (hold Tab): names, ids and pings on the same draw list as the chat
+      box; layout unit-tested, not run yet
 - [ ] Client scripts (sandboxed, never native)
 
 ## Phase 4: hardening

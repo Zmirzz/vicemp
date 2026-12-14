@@ -40,6 +40,9 @@ pub struct PlayerView {
     /// `(health, max)` as the player's game last reported it.
     pub health: Option<(u16, u16)>,
     pub world: u16,
+    /// Round trip between the server and the player's client, milliseconds, as the server
+    /// measures it; `None` until measured.
+    pub ping: Option<u16>,
 }
 
 /// What scripts ask the server to do. Applied by the server after the call that queued it.
@@ -1096,6 +1099,9 @@ fn player_table(lua: &Lua, p: &PlayerView) -> mlua::Result<Table> {
     if let Some((h, m)) = p.health {
         t.set("health", h)?;
         t.set("maxHealth", m)?;
+    }
+    if let Some(ms) = p.ping {
+        t.set("ping", ms)?;
     }
     Ok(t)
 }

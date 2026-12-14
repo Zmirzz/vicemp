@@ -48,6 +48,9 @@
 //!   menu uses). Typing uses its keyboard callback and `input_block` to keep keys from the game
 //!   while the box is open. Without the draw names lines go to `notify`; without the keyboard or
 //!   the input block the box does not open. None of it has been seen through ViceMP yet.
+//! - **Scoreboard**: while Tab is held ([`crate::scoreboard`]), every player with id and ping, drawn
+//!   through the same two draw names from the same keyboard callback (key-ups included). Tab is not
+//!   kept from the game. Without the draw names it is not shown at all. Never run in game.
 //!
 //! Every native past create, move and delete is optional: [`PedOps`] answers `None` or `false` when
 //! it is not bound in the running build, and the matching capability is then left out.
@@ -60,6 +63,7 @@ use vicemp_game_api::{
 use vicemp_protocol::{TransformState, Vitals};
 
 use crate::chat::{ChatUi, Draw, Key};
+use crate::scoreboard::ScoreboardUi;
 use crate::spawn::Ref;
 
 /// Minimum time between two moves of the same ped.
@@ -659,6 +663,7 @@ pub struct Runner<P: PedOps> {
     pub session: ClientSession,
     pub game: ShviGame<P>,
     pub chat: ChatUi,
+    pub scoreboard: ScoreboardUi,
     start: Instant,
     last_status: Instant,
     /// The chat mode was logged.
@@ -672,6 +677,7 @@ impl<P: PedOps> Runner<P> {
             session: ClientSession::new(cfg),
             game: ShviGame::new(ops),
             chat: ChatUi::default(),
+            scoreboard: ScoreboardUi::default(),
             start: now,
             last_status: now,
             chat_mode_logged: false,
@@ -727,7 +733,7 @@ impl<P: PedOps> Runner<P> {
         }
     }
 
-    /// Chat: keys, incoming lines, and drawing the box.
+    /// Chat and scoreboard: keys, incoming lines, and drawing.
     fn step_chat(&mut self, now: u64, in_world: bool, out: &Sender<ToNet>) {
         let ui = self.game.ops.ui();
         let joined = matches!(self.session.phase(), vicemp_client_core::Phase::Joined { .. });
@@ -745,6 +751,7 @@ impl<P: PedOps> Runner<P> {
             let _ = out.send(ToNet::Log(format!("session: chat shown in {shown}, {typing} ({ui:?})")));
         }
         for key in self.game.ops.take_keys() {
+            self.scoreboard.key(key);
             if let Some(line) = self.chat.key(key, can_type) {
                 self.session.say(&line);
             }
@@ -768,6 +775,15 @@ impl<P: PedOps> Runner<P> {
         }
         if ui.draw && in_world {
             for item in self.chat.draw(now) {
+                self.game.ops.draw(&item);
+            }
+        }
+        if !in_world {
+            self.scoreboard.release();
+        }
+        // The scoreboard only reads Tab; it never blocks it. Without the draw names it is not shown.
+        if ui.draw && in_world && joined && !self.chat.is_open() {
+            for item in self.scoreboard.draw(&self.session.scoreboard()) {
                 self.game.ops.draw(&item);
             }
         }
@@ -1130,6 +1146,7 @@ mod tests {
         let mut logs: Vec<String> = Vec::new();
         let mut hurt = false;
         let (mut opened, mut typed) = (false, false);
+        let mut blocked_before_tab = 0;
         while start.elapsed() < Duration::from_millis(3000) {
             use crate::chat::vk;
             if !opened && start.elapsed() > Duration::from_millis(1000) {
@@ -1144,6 +1161,11 @@ mod tests {
             let now = start.elapsed().as_micros() as u64;
             if start.elapsed() > Duration::from_millis(1500) {
                 runners[1].game.ops.pos = Some([25.0, 0.0, 5.0]); // bravo walks 5 m
+            }
+            if start.elapsed() > Duration::from_millis(2600) && !runners[0].scoreboard.is_held() {
+                // Alpha holds Tab: its scoreboard draws both players.
+                runners[0].game.ops.keys.push(Key::Down(vk::TAB));
+                blocked_before_tab = runners[0].game.ops.blocked_ticks;
             }
             if !hurt && start.elapsed() > Duration::from_millis(2000) {
                 // Alice's game shows bravo's ped losing 30 of its 150.
@@ -1198,6 +1220,15 @@ mod tests {
         assert!(b.ops.drawn.is_empty(), "bravo cannot draw");
         assert!(logs.iter().any(|l| l == "chat: alpha: gg"), "{logs:?}");
         assert!(logs.iter().any(|l| l.contains("chat shown in notifications, no typing")), "{logs:?}");
+        // Scoreboard: alpha drew both names while Tab was held, and never kept Tab from the game.
+        let drew = |name: &str| a.ops.drawn.iter().any(|d| matches!(d, Draw::Text { text, .. } if text == name));
+        assert!(
+            drew("2 players") && drew("alpha") && drew("bravo"),
+            "{:?}",
+            a.ops.drawn.iter().rev().take(12).collect::<Vec<_>>()
+        );
+        assert!(a.ops.drawn.iter().any(|d| matches!(d, Draw::Text { text, .. } if text.ends_with(" ms"))), "alpha's own ping");
+        assert_eq!(a.ops.blocked_ticks, blocked_before_tab, "holding Tab keeps no keys from the game");
     }
 
     #[test]

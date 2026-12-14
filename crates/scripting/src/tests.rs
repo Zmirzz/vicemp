@@ -6,7 +6,7 @@ fn host() -> ScriptHost {
 }
 
 fn alice() -> PlayerView {
-    PlayerView { id: 1, name: "Alice".into(), pos: [1.0, 2.0, 3.0], health: Some((150, 200)), world: 0 }
+    PlayerView { id: 1, name: "Alice".into(), pos: [1.0, 2.0, 3.0], health: Some((150, 200)), world: 0, ping: Some(48) }
 }
 
 #[test]
@@ -17,7 +17,7 @@ fn events_reach_handlers_and_scripts_read_the_world() {
         r#"
         vicemp.on("playerJoin", function(id, name)
             local p = vicemp.player(id)
-            vicemp.log("welcome", name, p.health, p.maxHealth, #vicemp.players())
+            vicemp.log("welcome", name, p.health, p.maxHealth, p.ping, #vicemp.players())
         end)
         vicemp.on("playerDeath", function(id, killer) print("death", id, killer) end)
         "#,
@@ -27,7 +27,7 @@ fn events_reach_handlers_and_scripts_read_the_world() {
     h.player_joined(1, "Alice");
     h.player_died(1, None);
     h.player_died(1, Some(2));
-    assert_eq!(h.take_log(), ["[greeter] welcome Alice 150 200 1", "[greeter] death 1 nil", "[greeter] death 1 2"]);
+    assert_eq!(h.take_log(), ["[greeter] welcome Alice 150 200 48 1", "[greeter] death 1 nil", "[greeter] death 1 2"]);
 }
 
 #[test]

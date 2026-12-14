@@ -182,9 +182,10 @@ pub enum Message {
     StateUpdate { client_time_us: u64, entries: Vec<(NetId, TransformState)> },
     /// s→c: newest states of entities in this client's interest.
     Snapshot { server_time_us: u64, entries: Vec<SnapshotEntry> },
-    /// c→s: clock sync request (`t0` = client time at send).
+    /// Either way: a round-trip request, `t0` = the sender's time at send. The client's feeds its
+    /// clock sync; the server's measures the player's ping.
     Ping { t0: u64 },
-    /// s→c: `t0` echoed, `t1` = server time at reply.
+    /// Either way: `t0` echoed, `t1` = the answerer's time at reply.
     Pong { t0: u64, t1: u64 },
     /// Either way: no body, carries only the reliable part.
     Events,

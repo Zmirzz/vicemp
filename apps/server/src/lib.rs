@@ -17,12 +17,12 @@ use std::path::PathBuf;
 
 use vicemp_entities::{Change, InterestGrid, Registry};
 use vicemp_protocol::{
-    EntityKind, Event, MAX_CHAT, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_SNAPSHOT_ENTRIES, Message, NetId, Owner,
-    PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, ServerInfo, SnapshotEntry, TransformState, Vitals, WorldId,
+    EntityKind, Event, MAX_CHAT, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_PING_ENTRIES, MAX_SNAPSHOT_ENTRIES, Message, NetId,
+    Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, ServerInfo, SnapshotEntry, TransformState, Vitals, WorldId,
     decode_query_any_version, leave_reason, password_proof, peek_protocol,
 };
 use vicemp_scripting::{Action, PlayerView, ScriptHost};
-use vicemp_transport::{Connection, TokenBucket};
+use vicemp_transport::{Connection, RttEstimator, TokenBucket};
 
 pub use config::{Config, MoveAction};
 
@@ -30,6 +30,8 @@ pub use config::{Config, MoveAction};
 pub const VERSION: [u16; 3] = [0, 3, 0];
 /// World time is re-sent this often so clocks do not drift.
 pub const WORLD_TIME_EVERY_US: u64 = 30_000_000;
+/// Each player is sent a Ping this often; its Pong measures the round trip.
+pub const PING_EVERY_US: u64 = 1_000_000;
 /// Orphaned entities are offered to nearby players this often.
 pub const MIGRATE_EVERY_US: u64 = 1_000_000;
 /// A character may land this close to where the server teleported it, metres, however far away.
@@ -78,6 +80,18 @@ struct Player {
     last_move_log_us: Option<u64>,
     /// Chat lines it may still send (`[chat]`).
     chat: TokenBucket,
+    /// The server time in the last Ping sent to it, until its Pong comes back.
+    ping_t0: Option<u64>,
+    last_ping_us: u64,
+    /// Its round trip, from its Pongs to the server's Pings.
+    rtt: RttEstimator,
+}
+
+impl Player {
+    /// Its smoothed round trip, milliseconds, saturating at `u16::MAX`.
+    fn ping_ms(&self) -> Option<u16> {
+        self.rtt.srtt_us().map(|us| ((us + 500) / 1000).min(u16::MAX as u64) as u16)
+    }
 }
 
 /// One entry of the ban list: a name, an address, or both, refused at join.
@@ -206,6 +220,7 @@ pub struct Server {
     clock_base_us: Option<u64>,
     last_world_time_us: u64,
     last_migrate_us: u64,
+    last_pings_us: u64,
     /// The weather sent to players (config, then scripts).
     weather: u32,
     scripts: Option<ScriptHost>,
@@ -247,6 +262,7 @@ impl Server {
             clock_base_us: None,
             last_world_time_us: 0,
             last_migrate_us: 0,
+            last_pings_us: 0,
             weather: cfg_weather,
             scripts: None,
             resource_dir: None,
@@ -272,6 +288,12 @@ impl Server {
 
     pub fn players(&self) -> impl Iterator<Item = (PlayerId, &str)> {
         self.players.values().map(|p| (p.id, p.name.as_str()))
+    }
+
+    /// A player's round trip in milliseconds: the server's Pings to its client and the Pongs back,
+    /// smoothed (`None` before the first Pong, or for no such player).
+    pub fn ping(&self, id: PlayerId) -> Option<u16> {
+        self.players.get(&id)?.ping_ms()
     }
 
     pub fn registry(&self) -> &Registry {
@@ -541,6 +563,9 @@ impl Server {
             teleport_to: None,
             respawn_until_us: 0,
             last_move_log_us: None,
+            ping_t0: None,
+            last_ping_us: now_us,
+            rtt: RttEstimator::new(),
         };
         let me = self.registry.get(entity).expect("just created");
         let mut events = vec![Event::EntitySpawn {
@@ -623,6 +648,12 @@ impl Server {
         let Some(p) = self.players.get_mut(&id) else { return };
         match rx.msg {
             Message::Ping { t0 } => send(p, Message::Pong { t0, t1: now_us }, out),
+            // The answer to our own Ping: only the one outstanding, so a client cannot make up a
+            // round trip from a time it guessed.
+            Message::Pong { t0, .. } if p.ping_t0 == Some(t0) && now_us >= t0 => {
+                p.ping_t0 = None;
+                p.rtt.sample(now_us - t0);
+            }
             Message::StateUpdate { entries, .. } if rx.newest => {
                 let own = p.entity;
                 for (eid, state) in entries {
@@ -1075,6 +1106,7 @@ impl Server {
                 pos: e.map_or([0.0; 3], |e| e.state.pos),
                 health: p.vitals.map(|v| (v.health, v.max)),
                 world: e.map_or(0, |e| e.world.0),
+                ping: p.ping_ms(),
             }
         }));
     }
@@ -1274,7 +1306,8 @@ impl Server {
                     let health = p.vitals.map_or("-".into(), |v| format!("{}/{}", v.health, v.max));
                     let at = self.position(p.id).map_or("-".into(), |q| format!("{:.1} {:.1} {:.1}", q[0], q[1], q[2]));
                     let world = self.registry.get(p.entity).map_or(0, |e| e.world.0);
-                    say.push(format!("{} {} ({}) health {health} at {at} world {world}", p.id.0, p.name, p.addr));
+                    let ping = p.ping_ms().map_or("-".into(), |ms| format!("{ms} ms"));
+                    say.push(format!("{} {} ({}) ping {ping} health {health} at {at} world {world}", p.id.0, p.name, p.addr));
                 }
             }
             ("tp", [id, rest @ ..]) => {
@@ -1372,6 +1405,7 @@ impl Server {
                 }
             }
             _ => {
+                self.sync_script_view();
                 let handled = self.scripts.as_mut().is_some_and(|s| s.command(cmd, args));
                 if !handled {
                     say.push(CONSOLE_HELP.into());
@@ -1400,7 +1434,8 @@ impl Server {
         out
     }
 
-    /// One server tick: timeouts, world clock, ownership migration, interest and snapshots.
+    /// One server tick: timeouts, world clock, ping lists, ownership migration, interest and
+    /// snapshots.
     pub fn tick(&mut self, now_us: u64) -> Out {
         self.clock_base_us.get_or_insert(now_us);
         self.started_us.get_or_insert(now_us);
@@ -1427,8 +1462,24 @@ impl Server {
             self.apply_changes(&changes);
         }
 
-        if let Some(s) = self.scripts.as_mut() {
-            s.tick(now_us);
+        for p in self.players.values_mut() {
+            if now_us.saturating_sub(p.last_ping_us) >= PING_EVERY_US {
+                // A Ping not answered by now is forgotten: this one replaces it.
+                p.last_ping_us = now_us;
+                p.ping_t0 = Some(now_us);
+                send(p, Message::Ping { t0: now_us }, &mut out);
+            }
+        }
+        let every_us = self.cfg.network.pings_every_ms * 1000;
+        if every_us > 0 && now_us.saturating_sub(self.last_pings_us) >= every_us {
+            self.last_pings_us = now_us;
+            self.send_pings();
+        }
+
+        if self.scripts.is_some() {
+            // Timers read positions, health and pings: give them this tick's.
+            self.sync_script_view();
+            self.scripts.as_mut().expect("checked").tick(now_us);
         }
         self.apply_script_actions(now_us, &mut out);
 
@@ -1442,6 +1493,20 @@ impl Server {
         self.flush_kicks(now_us, &mut out);
         self.count_out(&out);
         out
+    }
+
+    /// Tells every player everyone's measured ping (event 16, split to fit).
+    fn send_pings(&mut self) {
+        let pings: Vec<(PlayerId, u16)> = self.players.values().filter_map(|p| Some((p.id, p.ping_ms()?))).collect();
+        if pings.is_empty() {
+            return;
+        }
+        let events: Vec<Event> = pings.chunks(MAX_PING_ENTRIES).map(|c| Event::PlayerPings { entries: c.to_vec() }).collect();
+        for p in self.players.values_mut() {
+            for ev in &events {
+                queue(p, ev);
+            }
+        }
     }
 
     /// Spawns entities that came into each player's interest and despawns those that left it.

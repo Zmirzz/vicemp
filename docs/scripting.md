@@ -58,7 +58,7 @@ An unknown name in `permissions` stops the resource from starting (a typo is not
 |---------|------|
 | `help` | lists the built-in commands |
 | `status` | uptime; players and the maximum; entities; worlds in use; packets and KiB per second in and out over the last metrics window (30 s); that window's tick count and mean and longest tick time; resources running; allowlist size |
-| `players` | ids, names, addresses, health, positions and worlds |
+| `players` | ids, names, addresses, pings, health, positions and worlds |
 | `say <text>` | a chat line from the server to everyone |
 | `kick <id> [reason]` | disconnects a player |
 | `ban <id> [reason]` / `unban <name or address>` / `bans` | the ban list (see Bans) |
@@ -188,7 +188,10 @@ an empty one. The file is read when the resource starts: `restart <name>` picks 
 - `vicemp.player(id)`: one player table, or `nil`.
 
 A player table has `id`, `name`, `x`, `y`, `z`, `world`, and, once the player's game reported it,
-`health` and `maxHealth`.
+`health` and `maxHealth`. Once the server has measured it (about a second after joining), `ping` is
+the round trip between the server and the player's client in milliseconds, smoothed (wire spec,
+Steady state). It is for showing, not for decisions: a client can make its own ping look worse,
+though not better.
 
 - `vicemp.time()`: the server's clock, milliseconds.
 

@@ -54,8 +54,8 @@ a fatal condition (`QueueFull`) and the server disconnects that player.
 | 4    | Refuse      | s→c | `u8 reason`, `str text (≤200)`                                                         |
 | 5    | StateUpdate | c→s | `u64 client_time_us`, `u8 n (≤8)`, `n × { u32 net_id; Transform }`                     |
 | 6    | Snapshot    | s→c | `u64 server_time_us`, `u8 n (≤16)`, `n × { u32 net_id; u16 age_ms; Transform }`        |
-| 7    | Ping        | c→s | `u64 t0` (client clock)                                                                |
-| 8    | Pong        | s→c | `u64 t0` (echoed), `u64 t1` (server clock)                                             |
+| 7    | Ping        | any | `u64 t0` (sender's clock)                                                              |
+| 8    | Pong        | any | `u64 t0` (echoed), `u64 t1` (answerer's clock)                                         |
 | 9    | Events      | any | empty; the packet exists to carry its reliable part                                    |
 | 10   | Bye         | any | `u8 reason` (leave reasons below)                                                      |
 | 11   | Query       | any→s | `u32 token`, then zero bytes so the datagram is exactly 512 bytes (`QUERY_LEN`)      |
@@ -133,10 +133,11 @@ Each event starts with a `u16` type.
 | 13   | SetHealth     | s→c. `u16 health (≤ 10000)`: set your own character's health; 0 kills, above max is max    |
 | 14   | Say           | c→s. `str text (≤ 150 bytes, not blank)`: a chat line the player typed                     |
 | 15   | Chat          | s→c. `u16 from` (0 = the server), `str text (≤ 200 bytes)`: a chat line to show            |
+| 16   | PlayerPings   | s→c. `u8 n (≤ 255)`, `n × { u16 player (≠0); u16 ping_ms }`: round trips the server measured |
 
 `Vitals` is `u16 health`, `u16 max` with `1 ≤ max ≤ 10000` and `health ≤ max`; health 0 is dead.
 
-Events 1–7, 9, 11–13 and 15 go server to client; 8, 10 and 14 go client to server. A peer drops an event
+Events 1–7, 9, 11–13, 15 and 16 go server to client; 8, 10 and 14 go client to server. A peer drops an event
 meant for the other direction. A Hit is a claim: the server forwards it as Damage only after
 the checks in the next paragraph, so a client can never set another player's health directly.
 
@@ -156,13 +157,19 @@ A Say is never forwarded as sent: the server rate-limits it (`[chat]`), hands a 
 `/` to resources as a command, and otherwise sends everyone a Chat with the sender's id, unless a
 script holds it back. Strings carry no control characters (`str` rule above).
 
+PlayerPings lists each player whose round trip the server has measured (see Steady state), in
+milliseconds rounded to the nearest, 65535 meaning that or more; players not measured yet are left
+out. The server sends it to every player every `network.pings_every_ms` (default 2000; 0 never). A
+list longer than 255 comes in several events; a client keeps the newest value per player and
+forgets a player's ping when it leaves.
+
 - `owner`: 0 = server, otherwise a player id.
 - `kind`: 1 Player (a player's character), 2 Vehicle, 3 Object.
 - `model`: opaque to the network layer; only a game adapter can interpret it.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
-Version history: 3 added events 12–15 (server teleport and health, chat), refuse reasons 8–11 and
-the Query and Info messages (kinds 11–12); 2 added events 8–11
+Version history: 3 added events 12–16 (server teleport and health, chat, player pings), refuse
+reasons 8–11, the Query and Info messages (kinds 11–12), and Ping/Pong from the server; 2 added events 8–11
 (health and damage) and the action flags; 1 was the first. This file was `wire-v2.md` before
 version 3.
 
@@ -206,6 +213,12 @@ client                                   server
   dropped.
 - The client sends StateUpdate for entities it owns at the configured state rate and Ping once
   per second; the server answers Ping with Pong, which feeds the client's clock offset estimate.
+- The server sends each player a Ping once per second; the client answers with a Pong on its next
+  poll (`t0` echoed, `t1` its own clock, which the server ignores). The server takes only the Pong
+  whose `t0` is that of the last Ping it sent, and smooths `now − t0` like TCP's SRTT (RFC 6298,
+  gain 1/8): that is the player's ping. A Ping not answered before the next is forgotten. Ping is
+  for display (scoreboard, console, scripts): a client can delay its Pong, so it is not used for
+  any decision.
 - The server sends Snapshot packets each tick, at most `max_send_bytes_per_second` per player,
   split over several packets when needed. Each entity a player sees gains priority every tick,
   more the nearer it is (half as much at 50 m), and drops to zero when it is sent; the highest

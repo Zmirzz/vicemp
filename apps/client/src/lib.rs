@@ -22,6 +22,7 @@
 pub mod chat;
 pub mod log;
 pub mod probe;
+pub mod scoreboard;
 pub mod session;
 pub mod spawn;
 
@@ -464,10 +465,16 @@ mod shvi_entry {
 
     /// ScriptHook VI's keyboard callback, on the game window's thread: no natives. Each key down
     /// is queued with the character(s) it types under the current layout and Shift state
-    /// (`ToUnicode` with flag 4: the keyboard state is left as it was).
+    /// (`ToUnicode` with flag 4: the keyboard state is left as it was); each key up is queued as
+    /// it is (the scoreboard shows while Tab is held).
     unsafe extern "C" fn on_key(vk: u32, is_down: c_int, _user: *mut c_void) {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode};
         if is_down == 0 {
+            if let Ok(mut q) = KEYS.lock() {
+                if q.len() < MAX_KEYS {
+                    q.push_back(Key::Up(vk));
+                }
+            }
             return;
         }
         let mut state = [0u8; 256];
