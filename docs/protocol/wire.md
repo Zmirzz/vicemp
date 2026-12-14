@@ -88,6 +88,8 @@ reports positions yet (see `COMPATIBILITY.md`), so the axis convention is not ye
 | 7     | BadName            |
 | 8     | Banned             |
 | 9     | Refused            |
+| 10    | NotAllowed         |
+| 11    | TooManyFromAddress |
 
 **The Refuse frame is frozen across protocol versions**: header without a reliable part
 (flags 0), kind 4, `u8 reason`, `u8 len + utf8 text`. A server answers a Hello carrying another
@@ -159,7 +161,7 @@ script holds it back. Strings carry no control characters (`str` rule above).
 - `model`: opaque to the network layer; only a game adapter can interpret it.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
-Version history: 3 added events 12–15 (server teleport and health, chat), refuse reasons 8–9 and
+Version history: 3 added events 12–15 (server teleport and health, chat), refuse reasons 8–11 and
 the Query and Info messages (kinds 11–12); 2 added events 8–11
 (health and damage) and the action flags; 1 was the first. This file was `wire-v2.md` before
 version 3.
@@ -176,9 +178,13 @@ client                                   server
                                                  → Challenge(salt), or Refuse BadPassword
                                             5. name rules          → Refuse BadName
                                             6. ban list (name or address) → Refuse Banned
-                                            7. name unique         → Refuse NameTaken
-                                            8. free slot           → Refuse ServerFull
-                                            9. scripts' playerConnecting → Refuse Refused
+                                            7. allowlist, if on (name) → Refuse NotAllowed
+                                            8. name unique         → Refuse NameTaken
+                                            9. players already joined from the same IP address
+                                               ≥ network.max_players_per_address (0: no limit)
+                                                                   → Refuse TooManyFromAddress
+                                           10. free slot           → Refuse ServerFull
+                                           11. scripts' playerConnecting → Refuse Refused
   ◀──────────────────────────────── Welcome(session id in header)
                                     + reliable: own EntitySpawn, PlayerJoined×N,
                                       WorldTime, Weather, Teleport to a `[spawn]` point

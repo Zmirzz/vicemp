@@ -56,17 +56,22 @@ An unknown name in `permissions` stops the resource from starting (a typo is not
 
 | Command | Does |
 |---------|------|
+| `help` | lists the built-in commands |
+| `status` | uptime; players and the maximum; entities; worlds in use; packets and KiB per second in and out over the last metrics window (30 s); that window's tick count and mean and longest tick time; resources running; allowlist size |
 | `players` | ids, names, addresses, health, positions and worlds |
 | `say <text>` | a chat line from the server to everyone |
 | `kick <id> [reason]` | disconnects a player |
 | `ban <id> [reason]` / `unban <name or address>` / `bans` | the ban list (see Bans) |
+| `allow <name>` / `disallow <name>` / `allowlist` | the allowlist, when `[server] allowlist` is set (see Allowlist) |
 | `tp <id> <x> <y> <z>`, `tp <id> <to-id>` | moves a player |
 | `health <id> <value>` | sets a player's health; 0 kills |
 | `world <id> <n>` | moves a player to world `n` |
-| `resources`, `start <name>`, `restart <name>`, `stop <name>` | resources; stopping one removes its handlers, commands and timers and saves its stored values |
+| `resources`, `start <name>`, `restart <name>`, `stop <name>` | resources; stopping one removes its handlers, commands and timers and saves its stored values. `restart` stops the running copy and loads the resource from disk again; if that fails, it stays stopped |
 | `quit` | stops the server |
 
-Anything else is a console command a resource added with `vicemp.command`.
+Anything else is a console command a resource added with `vicemp.command`; the built-in names
+above come first. Every line typed is written to the log (target `console`), so a `log_file`
+keeps a record of what the operator did.
 
 ## Limits and sandbox
 
@@ -264,6 +269,32 @@ A joining player whose name (any case) or address matches an entry is refused wi
 entry may have only a name or only an address. A ban file that does not read stops the server from
 starting, so a typo never lets banned players in. Names are not accounts: anyone can pick any
 free name, so a name ban only stops someone who keeps the name.
+
+## Allowlist
+
+`[server] allowlist = "allowlist.toml"` (relative to `server.toml`) turns on an allowlist: only
+names on it (any case) may join; anyone else is refused with NotAllowed before any script's
+`playerConnecting` runs. A ban still wins over the allowlist. The file is
+
+```toml
+names = ["Alice", "Bob"]
+```
+
+The server reads it at start and writes it (through a temporary file) whenever `allow` or
+`disallow` changes it. A missing file is an empty list, so nobody can join until names are
+added; a file that does not read stops the server from starting. `disallow` does not kick a
+player who is already joined. Like bans, names are not accounts: anyone who knows an allowed name
+can use it while its owner is not joined. A `password` keeps strangers out better; the two can be
+combined.
+
+## Players per address and message of the day
+
+`[network] max_players_per_address` (default 4, 0 for no limit) caps the players joined at once
+from one IP address; more are refused with TooManyFromAddress. Players behind one home router or
+a shared network count together, so raise it for LAN events.
+
+`[server] motd` is sent to each joining player as server chat lines, one per line of the text
+(blank lines skipped, at most 20 lines of at most 200 bytes).
 
 ## Spawn points
 

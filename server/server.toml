@@ -10,6 +10,18 @@ password = ""
 tick_rate = 20
 # The ban list (console: ban, unban, bans), relative to this file. Written when bans change.
 bans = "bans.toml"
+# An allowlist, relative to this file: when set, only names on it may join (others are refused
+# with NotAllowed). Console: allow <name>, disallow <name>, allowlist; written when it changes.
+# The file holds names = ["Alice", "Bob"]; a missing file is an empty list (nobody may join) and
+# a broken one stops the server. Empty: off, anyone not banned may join.
+allowlist = ""
+# Message of the day: sent to each joining player as server chat lines, one per line (blank
+# lines are skipped; at most 20 lines of at most 200 bytes each). Use a """...""" string for
+# several lines. Empty: none.
+motd = ""
+# A file the server log is appended to besides stderr, relative to this file and inside the
+# server folder (e.g. "logs/server.log"; the folder is created). Empty: stderr only.
+log_file = ""
 
 [game]
 # The game build every client must run (first 16 hex digits of the original executable's
@@ -23,6 +35,9 @@ max_hellos_per_second = 50
 max_send_bytes_per_second = 65536
 interest_radius = 300.0
 max_visible_entities = 128
+# Players joined at once from one IP address (several players behind one home router count
+# together); more are refused with TooManyFromAddress. 0: no limit.
+max_players_per_address = 4
 
 [world]
 time = "12:00"

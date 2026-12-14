@@ -100,6 +100,14 @@ pub struct ServerSection {
     pub tick_rate: u8,
     /// The ban list, relative to the config file; written when bans change.
     pub bans: String,
+    /// The allowlist, relative to the config file; empty turns it off. When on, only names on it
+    /// may join. Written when it changes at the console.
+    pub allowlist: String,
+    /// Sent to each joining player as server chat lines, one per line of text; empty sends none.
+    pub motd: String,
+    /// A file the log is appended to besides stderr, relative to the config file; empty: stderr
+    /// only.
+    pub log_file: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -122,6 +130,8 @@ pub struct NetworkSection {
     /// Entities within this distance of a player's character are replicated to it, metres.
     pub interest_radius: f64,
     pub max_visible_entities: usize,
+    /// Players joined at once from one IP address; 0 is no limit.
+    pub max_players_per_address: u16,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -190,6 +200,9 @@ impl Default for ServerSection {
             password: String::new(),
             tick_rate: 20,
             bans: "bans.toml".into(),
+            allowlist: String::new(),
+            motd: String::new(),
+            log_file: String::new(),
         }
     }
 }
@@ -209,6 +222,7 @@ impl Default for NetworkSection {
             max_send_bytes_per_second: 64 * 1024,
             interest_radius: 300.0,
             max_visible_entities: 128,
+            max_players_per_address: 4,
         }
     }
 }
@@ -276,9 +290,30 @@ impl Config {
         if self.spawn.points.iter().flatten().any(|v| !v.is_finite() || v.abs() > vicemp_protocol::MAX_COORD) {
             return Err("spawn.points must be finite positions within the map's range".into());
         }
+        for (key, path) in [("server.allowlist", &self.server.allowlist), ("server.log_file", &self.server.log_file)] {
+            if !path.is_empty() && !inside_server_folder(path) {
+                return Err(format!("{key} {path:?} must be a relative path inside the server folder (no .., no drive)"));
+            }
+        }
+        for line in self.motd_lines() {
+            if line.len() > vicemp_protocol::MAX_CHAT || line.chars().any(char::is_control) {
+                return Err(format!(
+                    "server.motd: each line must be at most {} bytes with no control characters",
+                    vicemp_protocol::MAX_CHAT
+                ));
+            }
+        }
+        if self.motd_lines().count() > MAX_MOTD_LINES {
+            return Err(format!("server.motd: at most {MAX_MOTD_LINES} lines"));
+        }
         self.start_minutes()?;
         self.weather()?;
         Ok(())
+    }
+
+    /// The non-blank lines of `server.motd`, trimmed.
+    pub fn motd_lines(&self) -> impl Iterator<Item = &str> {
+        self.server.motd.lines().map(str::trim).filter(|l| !l.is_empty())
     }
 
     /// The weather hash to send, 0 for none.
@@ -300,6 +335,15 @@ impl Config {
     pub fn required_build(&self) -> Option<[u8; 8]> {
         vicemp_protocol::parse_build_id(&self.game.required_build)
     }
+}
+
+/// Most lines `server.motd` may have (each is one reliable event per joining player).
+pub const MAX_MOTD_LINES: usize = 20;
+
+/// A relative path with no `..`, root, drive or `:`, judged the same on every platform (both `/`
+/// and `\` separate), so files the server writes stay in its folder.
+fn inside_server_folder(path: &str) -> bool {
+    !path.starts_with(['/', '\\']) && !path.contains(':') && path.split(['/', '\\']).all(|part| part != "..")
 }
 
 /// `world.weather` as the hash the game takes: empty is 0 (leave the game's weather), `0x...` is
@@ -415,5 +459,36 @@ mod tests {
         assert!(Config::parse("[combat]\nmax_range = 0").is_err());
         assert!(Config::parse("[world]\nweather = \"not a name\"").is_err());
         assert!(Config::parse("[game]\nrequired_build = \"\"").unwrap().required_build().is_none());
+    }
+
+    #[test]
+    fn operator_keys_are_checked() {
+        let d = Config::default();
+        assert_eq!(d.network.max_players_per_address, 4);
+        assert!(d.server.allowlist.is_empty() && d.server.motd.is_empty() && d.server.log_file.is_empty());
+        let ok = Config::parse(
+            "[server]\nallowlist = \"allowlist.toml\"\nlog_file = \"logs/server.log\"\nmotd = \"\"\"\nWelcome!\n\n  Be nice.  \n\"\"\"\n[network]\nmax_players_per_address = 0",
+        )
+        .unwrap();
+        assert_eq!(ok.motd_lines().collect::<Vec<_>>(), ["Welcome!", "Be nice."], "blank lines dropped, trimmed");
+        assert_eq!(ok.network.max_players_per_address, 0, "0 is no limit");
+        for bad in [
+            "[server]\nallowlist = \"../allow.toml\"",
+            "[server]\nallowlist = \"/etc/allow.toml\"",
+            "[server]\nlog_file = \"C:/logs/server.log\"",
+            "[server]\nlog_file = \"\\\\\\\\host\\\\share\\\\server.log\"",
+            "[server]\nlog_file = \"logs/../../server.log\"",
+            "[server]\nlog_file = \"logs\\\\..\\\\..\\\\server.log\"",
+            "[network]\nmax_players_per_address = -1",
+            "[server]\nmotd = \"tab\\there\"",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+        let long = format!("[server]\nmotd = \"{}\"", "x".repeat(vicemp_protocol::MAX_CHAT + 1));
+        assert!(Config::parse(&long).is_err(), "a line longer than a chat line");
+        let fits = format!("[server]\nmotd = \"{}\"", "x".repeat(vicemp_protocol::MAX_CHAT));
+        assert!(Config::parse(&fits).is_ok());
+        let many = format!("[server]\nmotd = \"{}\"", "line\\n".repeat(MAX_MOTD_LINES + 1));
+        assert!(Config::parse(&many).is_err(), "too many lines");
     }
 }

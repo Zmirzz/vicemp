@@ -23,6 +23,11 @@ cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b
 cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 20 --build b99f876b74d4a77f --chat 5 --fight 2 --churn 10 --seconds 60 --quiet
 ```
 
+Every server setting is documented in [server/server.toml](server/server.toml): password, bans,
+an optional allowlist, a per-address player cap, a message of the day and an optional log file.
+Type `help` at the server console for its commands (`status`, `players`, `kick`, `ban`, `allow`,
+resources and more); [docs/scripting.md](docs/scripting.md#the-server-console) describes them.
+
 ## Project site
 
 Open [site/index.html](site/index.html) for a local preview. To deploy from a GitHub repository,

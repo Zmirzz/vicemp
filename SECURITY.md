@@ -32,7 +32,9 @@ use (`save_isolation`, RESEARCH.md §3.4).
 | Parsing | Size cap 1200 bytes; exact-length decode; never panics (fuzz-style tests); non-finite floats, control characters, unknown kinds/flags/events rejected | `crates/protocol` |
 | Values | Coordinates ≤ 1e6, speed ≤ 1000 m/s, quaternion renormalised, unknown flag bits rejected, ids ≠ 0 | `crates/protocol/src/types.rs` |
 | Authority | Only an entity's owner may update it; clients cannot create, destroy or reassign entities | `apps/server`, `crates/entities` |
-| Rate limits | Per-player packet token bucket; global Hello bucket; global Query bucket (`[query]`); pending password challenges capped at 256; per-player chat bucket (`[chat]`) | `apps/server` |
+| Rate limits | Per-player packet token bucket; global Hello bucket; global Query bucket (`[query]`); pending password challenges capped at 256; per-player chat bucket (`[chat]`); players joined per IP address (`network.max_players_per_address`, default 4) | `apps/server` |
+| Admission | Optional password; ban list by name and address; optional allowlist of names (`server.allowlist`); a ban or allowlist file that does not read stops startup | `apps/server` |
+| Server files | Paths the server writes (`allowlist`, `log_file`) must be relative and stay inside the server folder (no `..`, root, drive or `:`); lists are written through a temporary file and a rename | `apps/server` |
 | Chat | Lines ≤ 150 bytes from players, ≤ 200 from the server, no control characters; the client also drops `~` (game HUD markup) before drawing; never forwarded as sent (server decides) | `crates/protocol`, `apps/server`, `apps/client/src/chat.rs` |
 | Scripts | Separate sandboxed Luau states with memory and time caps; actions that change players or the world need a permission from `resource.toml`; emitted events, export arguments and results carry plain data only (copied, at most 10,000 values, 16 deep) and are capped per call; exports nest at most 8 deep and never run past the deadline of the call that started the chain; an export acts with its own resource's permissions; JSON text at most 256 KiB each way; `[config]` read-only, at most 1000 values and 64 KiB of text; `setInterval` at least 50 ms; stored values bounded in size and count | `crates/scripting` |
 | Memory | Reliable send queue capped (overflow disconnects); receive window and reorder buffer bounded; entity count capped | `crates/transport`, `crates/entities` |
@@ -66,6 +68,16 @@ use (`save_isolation`, RESEARCH.md §3.4).
   allowed.
 - **Bans are by name and address only.** There are no accounts: a banned player can come back
   under another name from another address. A shared address (NAT, a café) bans everyone behind it.
+- **The allowlist is by name only.** Without accounts anyone who knows an allowed name can join
+  under it while its owner is away. Combine it with a `password` for a private server.
+- **The per-address cap counts IP addresses.** One person with several addresses gets past it,
+  and players behind one shared address (NAT, a café, carrier-grade NAT) share the cap. Without
+  a password a forged Hello joins a player at the forged address until it times out
+  (`network.timeout_ms`), so an attacker who can spoof source addresses can use up another
+  address's cap (and server slots) for that long; Hellos are rate-limited globally.
+- **The log file** (`server.log_file`) holds player names, addresses and chat. Treat it as
+  personal data: keep it private and delete old logs. The server only appends; it never rotates
+  or trims the file.
 
 ## Rules for contributors
 

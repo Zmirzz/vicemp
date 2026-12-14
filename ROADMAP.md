@@ -119,6 +119,11 @@ protocol; Ctrl+C handling; long-run soak tests.
       network leave no server state behind
 - [x] Movement over time (`[movement]`: speed allowance per player, log / ignore / kick,
       `playerTooFast` for scripts); the game's real top speeds are not measured yet
+- [x] Operator tools: allowlist (`server.allowlist`, refuse reason 10), players per address
+      (`network.max_players_per_address`, refuse reason 11), message of the day, `status` (uptime,
+      players, entities, worlds, traffic and tick times over the last metrics window), `help`,
+      `restart <resource>`, an optional log file (`server.log_file`). Tested with the real server
+      and simulated players; the log file and allowlist file are unit-tested, not run as a service
 - [ ] Other plausibility over time (health, hit timing)
 - [ ] Delta compression
 - [ ] Encryption and authenticated sessions

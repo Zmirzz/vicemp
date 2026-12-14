@@ -50,6 +50,10 @@ pub enum RefuseReason {
     Banned = 8,
     /// A server script turned the player away (the text says why).
     Refused = 9,
+    /// The server keeps an allowlist and the player's name is not on it.
+    NotAllowed = 10,
+    /// The player's address already has `network.max_players_per_address` players joined.
+    TooManyFromAddress = 11,
 }
 
 impl RefuseReason {
@@ -64,6 +68,8 @@ impl RefuseReason {
             7 => Self::BadName,
             8 => Self::Banned,
             9 => Self::Refused,
+            10 => Self::NotAllowed,
+            11 => Self::TooManyFromAddress,
             _ => return Err(Error::BadValue("refuse reason")),
         })
     }
@@ -613,5 +619,22 @@ mod tests {
         bytes[4] = 7; // pretend it came from protocol 7
         assert_eq!(decode_refuse_any_version(&bytes), Some((7, 1, "update".into())));
         assert_eq!(decode_refuse_any_version(&Packet::new(Message::Events).encode().unwrap()), None);
+    }
+
+    #[test]
+    fn refuse_reasons_round_trip_and_unknown_ones_are_rejected() {
+        for reason in [RefuseReason::NotAllowed, RefuseReason::TooManyFromAddress] {
+            let bytes = Packet::new(Message::Refuse { reason, text: "no".into() }).encode().unwrap();
+            assert_eq!(Packet::decode(&bytes).unwrap().msg, Message::Refuse { reason, text: "no".into() });
+        }
+        assert_eq!(RefuseReason::NotAllowed as u8, 10);
+        assert_eq!(RefuseReason::TooManyFromAddress as u8, 11);
+        let mut bytes = Packet::new(Message::Refuse { reason: RefuseReason::Refused, text: "no".into() }).encode().unwrap();
+        let at = bytes.len() - 4; // u8 reason, then u8 len + "no"
+        assert_eq!(bytes[at], 9);
+        for bad in [0u8, 12, 255] {
+            bytes[at] = bad;
+            assert_eq!(Packet::decode(&bytes), Err(Error::BadValue("refuse reason")));
+        }
     }
 }

@@ -63,8 +63,13 @@ impl Sim {
     }
 
     pub fn add_client(&mut self, cfg: ClientConfig, path: Path) -> usize {
+        let addr: SocketAddr = format!("10.0.0.{}:5000", self.clients.len() + 1).parse().expect("literal");
+        self.add_client_at(addr, cfg, path)
+    }
+
+    /// A client at a chosen address, e.g. several behind one IP on different ports.
+    pub fn add_client_at(&mut self, addr: SocketAddr, cfg: ClientConfig, path: Path) -> usize {
         let i = self.clients.len();
-        let addr: SocketAddr = format!("10.0.0.{}:5000", i + 1).parse().expect("literal");
         self.clients.push(SimClient { addr, session: ClientSession::new(cfg), game: MockGame::new(path), connected: true });
         i
     }

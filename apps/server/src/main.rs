@@ -2,7 +2,8 @@
 //! `vicemp-server --query host:port`: ask a running server for its name and players, then exit.
 //!
 //! Needs no game files, GPU or display. One UDP socket, one thread for the simulation and scripts,
-//! one reading console commands. Logs go to stderr (`RUST_LOG=debug` for more).
+//! one reading console commands. Logs go to stderr (`RUST_LOG=debug` for more) and, with
+//! `[server] log_file`, are appended to that file too.
 
 use std::io::BufRead;
 use std::net::UdpSocket;
@@ -13,22 +14,58 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use vicemp_scripting::{Limits, ScriptHost, ServerInfo};
-use vicemp_server::{Ban, Config, Server};
+use vicemp_server::{Ban, Config, Server, TickStats};
 
 const METRICS_EVERY: Duration = Duration::from_secs(30);
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .with_writer(std::io::stderr)
-        .init();
-    if let Err(e) = run() {
+    // The config names the log file, so it is read before logging starts; what reading it has
+    // to say is logged once logging runs.
+    let loaded = load_config();
+    let log_file = match &loaded {
+        Ok((cfg, base, _)) if !cfg.server.log_file.is_empty() => Some(base.join(&cfg.server.log_file)),
+        _ => None,
+    };
+    let log_error = init_logging(log_file.as_deref()).err();
+    let result = loaded.and_then(|(cfg, base, note)| {
+        tracing::info!("{note}");
+        if let Some(e) = log_error {
+            // Not fatal for the server, but the operator asked for a file: say so loudly.
+            tracing::error!("log file not opened, logging to stderr only: {e}");
+        }
+        run(cfg, base)
+    });
+    if let Err(e) = result {
         tracing::error!("{e}");
         std::process::exit(1);
     }
 }
 
-fn load_config() -> Result<(Config, PathBuf), String> {
+/// Logs to stderr and, when `file` is given, appends the same lines (without colours) to it,
+/// creating its folder. The path comes from `[server] log_file`, checked to stay inside the
+/// server folder.
+fn init_logging(file: Option<&Path>) -> Result<(), String> {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    let filter = || tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    let stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    let opened = file.map(|path| {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| format!("{}: {e}", path.display()))
+    });
+    let (file_layer, error) = match opened {
+        Some(Ok(f)) => (Some(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::sync::Mutex::new(f))), None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, None),
+    };
+    tracing_subscriber::registry().with(filter()).with(stderr).with(file_layer).init();
+    error.map_or(Ok(()), Err)
+}
+
+/// The config, the folder paths in it are relative to, and a line to log about where it came from.
+fn load_config() -> Result<(Config, PathBuf, String), String> {
     let mut args = std::env::args().skip(1);
     let mut path = None;
     while let Some(a) = args.next() {
@@ -61,13 +98,9 @@ fn load_config() -> Result<(Config, PathBuf), String> {
     let path = path.unwrap_or_else(|| "server.toml".into());
     let base = Path::new(&path).parent().map(Path::to_path_buf).unwrap_or_default();
     match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            tracing::info!(path, "config loaded");
-            Ok((Config::parse(&text).map_err(|e| format!("{path}: {e}"))?, base))
-        }
+        Ok(text) => Ok((Config::parse(&text).map_err(|e| format!("{path}: {e}"))?, base, format!("config loaded from {path}"))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            tracing::warn!(path, "no config file; using defaults");
-            Ok((Config::default(), base))
+            Ok((Config::default(), base, format!("no config file at {path}; using defaults")))
         }
         Err(e) => Err(format!("{path}: {e}")),
     }
@@ -155,14 +188,67 @@ fn load_bans(path: &Path) -> Result<Vec<Ban>, String> {
 
 /// Writes the ban list through a temporary file, so a crash never leaves half of it.
 fn save_bans(path: &Path, bans: &[Ban]) {
-    let result = toml::to_string(&BanFile { ban: bans.to_vec() }).map_err(|e| e.to_string()).and_then(|t| {
+    save_toml(path, &BanFile { ban: bans.to_vec() }, "ban list", bans.len());
+}
+
+/// The allowlist file: `names = ["Alice", "Bob"]`.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct AllowFile {
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+/// A missing file is an empty list (nobody may join until names are added); one that does not
+/// read or holds an invalid name is an error.
+fn load_allowlist(path: &Path) -> Result<Vec<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(toml::from_str::<AllowFile>(&t).map_err(|e| format!("{}: {e}", path.display()))?.names),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::warn!(path = %path.display(), "no allowlist file: nobody may join until names are added (console: allow <name>)");
+            Ok(Vec::new())
+        }
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn save_allowlist(path: &Path, names: &[String]) {
+    save_toml(path, &AllowFile { names: names.to_vec() }, "allowlist", names.len());
+}
+
+/// Writes `value` through a temporary file next to `path`, then renames it over `path`, so a
+/// crash never leaves half a file.
+fn save_toml<T: serde::Serialize>(path: &Path, value: &T, what: &str, entries: usize) {
+    let result = toml::to_string(value).map_err(|e| e.to_string()).and_then(|t| {
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, t).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     });
     match result {
-        Ok(()) => tracing::info!(path = %path.display(), bans = bans.len(), "ban list saved"),
-        Err(e) => tracing::error!(path = %path.display(), "ban list not saved: {e}"),
+        Ok(()) => tracing::info!(path = %path.display(), entries, "{what} saved"),
+        Err(e) => tracing::error!(path = %path.display(), "{what} not saved: {e}"),
+    }
+}
+
+/// Tick durations over the current metrics window.
+#[derive(Default)]
+struct TickTimes {
+    count: u64,
+    total_us: u64,
+    max_us: u64,
+}
+
+impl TickTimes {
+    fn add(&mut self, took: Duration) {
+        let us = took.as_micros() as u64;
+        self.count += 1;
+        self.total_us += us;
+        self.max_us = self.max_us.max(us);
+    }
+
+    fn take(&mut self) -> TickStats {
+        let t = std::mem::take(self);
+        TickStats { ticks: t.count, mean_us: t.total_us.checked_div(t.count).unwrap_or(0), max_us: t.max_us }
     }
 }
 
@@ -200,8 +286,7 @@ fn stop_signal() -> Result<Arc<AtomicBool>, String> {
     Ok(stop)
 }
 
-fn run() -> Result<(), String> {
-    let (cfg, base) = load_config()?;
+fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
     let stop = stop_signal()?;
     let socket = UdpSocket::bind(cfg.server.bind).map_err(|e| format!("bind {}: {e}", cfg.server.bind))?;
     let tick = Duration::from_secs(1) / cfg.server.tick_rate as u32;
@@ -221,6 +306,12 @@ fn run() -> Result<(), String> {
     if !server.bans().is_empty() {
         tracing::info!(bans = server.bans().len(), "ban list loaded");
     }
+    let allowlist_path = (!cfg.server.allowlist.is_empty()).then(|| base.join(&cfg.server.allowlist));
+    if let Some(path) = &allowlist_path {
+        // Like the ban file: a broken allowlist stops the server rather than letting anyone in.
+        server.set_allowlist(load_allowlist(path)?).map_err(|e| format!("{}: {e}", path.display()))?;
+        tracing::info!(path = %path.display(), names = server.allowlist().len(), "allowlist on");
+    }
     start_scripts(&mut server, &cfg, &base);
     let console = console()?;
 
@@ -228,6 +319,7 @@ fn run() -> Result<(), String> {
     let now_us = || epoch.elapsed().as_micros() as u64;
     let mut next_tick = Instant::now();
     let mut last_metrics = Instant::now();
+    let mut tick_times = TickTimes::default();
     let mut buf = [0u8; 2048];
     'run: loop {
         if stop.load(Ordering::SeqCst) {
@@ -239,6 +331,7 @@ fn run() -> Result<(), String> {
                 "quit" | "exit" => break 'run,
                 "" => {}
                 line => {
+                    tracing::info!(target: "console", "> {line}");
                     let (out, say) = server.console(line, now_us());
                     send_all(&socket, out);
                     for l in say {
@@ -268,16 +361,30 @@ fn run() -> Result<(), String> {
                 tracing::warn!("server tick fell behind; skipping ahead");
                 next_tick = Instant::now() + tick;
             }
-            send_all(&socket, server.tick(now_us()));
+            let started = Instant::now();
+            let out = server.tick(now_us());
+            tick_times.add(started.elapsed());
+            send_all(&socket, out);
         }
         if server.take_bans_changed() {
             save_bans(&bans_path, server.bans());
         }
+        if let (true, Some(path)) = (server.take_allowlist_changed(), &allowlist_path) {
+            save_allowlist(path, server.allowlist());
+        }
         if last_metrics.elapsed() >= METRICS_EVERY {
             last_metrics = Instant::now();
+            let ticks = tick_times.take();
+            let rates = server.end_metrics_window(now_us(), ticks);
             let m = server.metrics;
             tracing::info!(
                 players = server.player_count(),
+                packets_in_per_s = rates.packets_in.round() as u64,
+                packets_out_per_s = rates.packets_out.round() as u64,
+                kib_in_per_s = format_args!("{:.1}", rates.bytes_in / 1024.0),
+                kib_out_per_s = format_args!("{:.1}", rates.bytes_out / 1024.0),
+                tick_mean_us = ticks.mean_us,
+                tick_max_us = ticks.max_us,
                 entities = server.registry().len(),
                 packets_in = m.packets_in,
                 packets_out = m.packets_out,
@@ -300,6 +407,9 @@ fn run() -> Result<(), String> {
     if server.take_bans_changed() {
         save_bans(&bans_path, server.bans());
     }
+    if let (true, Some(path)) = (server.take_allowlist_changed(), &allowlist_path) {
+        save_allowlist(path, server.allowlist());
+    }
     Ok(())
 }
 
@@ -308,5 +418,42 @@ fn send_all(socket: &UdpSocket, out: vicemp_server::Out) {
         if let Err(e) = socket.send_to(&bytes, to) {
             tracing::debug!(%to, %e, "send failed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("vicemp-server-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn the_allowlist_file_round_trips_and_a_broken_one_is_an_error() {
+        let dir = temp_dir("allowlist");
+        let path = dir.join("allowlist.toml");
+        assert_eq!(load_allowlist(&path), Ok(Vec::new()), "a missing file is an empty list");
+        save_allowlist(&path, &["Alice".into(), "Bob V".into()]);
+        assert_eq!(load_allowlist(&path).unwrap(), ["Alice", "Bob V"]);
+        assert!(!path.with_extension("toml.tmp").exists(), "the temporary file was renamed over");
+        std::fs::write(&path, "names = [\"Alice\"\n").unwrap();
+        assert!(load_allowlist(&path).is_err(), "a broken file stops startup");
+        std::fs::write(&path, "name = [\"Alice\"]\n").unwrap();
+        assert!(load_allowlist(&path).is_err(), "unknown keys are refused");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tick_times_average_and_reset() {
+        let mut t = TickTimes::default();
+        assert_eq!(t.take(), TickStats::default());
+        t.add(Duration::from_micros(100));
+        t.add(Duration::from_micros(300));
+        assert_eq!(t.take(), TickStats { ticks: 2, mean_us: 200, max_us: 300 });
+        assert_eq!(t.take(), TickStats::default(), "each window starts empty");
     }
 }

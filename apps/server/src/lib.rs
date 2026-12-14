@@ -124,6 +124,31 @@ pub struct Metrics {
     pub too_fast: u64,
 }
 
+/// Traffic per second over one metrics window ([`Server::end_metrics_window`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rates {
+    /// The window's length.
+    pub seconds: f64,
+    pub packets_in: f64,
+    pub packets_out: f64,
+    pub bytes_in: f64,
+    pub bytes_out: f64,
+}
+
+/// How long server ticks took over one metrics window. The server reads no clock, so the caller
+/// (`main.rs`) measures each call to [`Server::tick`] and passes the result in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TickStats {
+    pub ticks: u64,
+    pub mean_us: u64,
+    pub max_us: u64,
+}
+
+/// The console's built-in commands, printed by `help` and for an unknown command.
+pub const CONSOLE_HELP: &str = "commands: help, status, players, say <text>, kick <id> [reason], ban <id> [reason], \
+unban <name|address>, bans, allow <name>, disallow <name>, allowlist, tp <id> <x> <y> <z>|<to-id>, health <id> <value>, \
+world <id> <n>, resources, start|stop|restart <resource>, quit; and those resources add";
+
 /// Table sizes from [`Server::sizes`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sizes {
@@ -187,6 +212,15 @@ pub struct Server {
     resource_dir: Option<PathBuf>,
     bans: Vec<Ban>,
     bans_changed: bool,
+    /// Names that may join when `server.allowlist` is set (compared ignoring ASCII case).
+    allowlist: Vec<String>,
+    allowlist_changed: bool,
+    /// The first time the server was called with.
+    started_us: Option<u64>,
+    /// Where the current metrics window started, and the counters then.
+    window_start: Option<(u64, Metrics)>,
+    /// The last finished metrics window.
+    last_window: Option<(Rates, TickStats)>,
     /// The next `[spawn]` point to use.
     next_spawn: usize,
     pub metrics: Metrics,
@@ -218,6 +252,11 @@ impl Server {
             resource_dir: None,
             bans: Vec::new(),
             bans_changed: false,
+            allowlist: Vec::new(),
+            allowlist_changed: false,
+            started_us: None,
+            window_start: None,
+            last_window: None,
             next_spawn: 0,
             metrics: Metrics::default(),
         })
@@ -304,6 +343,7 @@ impl Server {
     /// One datagram from `from`.
     pub fn handle(&mut self, from: SocketAddr, bytes: &[u8], now_us: u64) -> Out {
         self.clock_base_us.get_or_insert(now_us);
+        self.started_us.get_or_insert(now_us);
         self.metrics.packets_in += 1;
         self.metrics.bytes_in += bytes.len() as u64;
         let mut out = Out::new();
@@ -447,8 +487,16 @@ impl Server {
             };
             return self.refuse(from, RefuseReason::Banned, &text, out);
         }
+        if self.allowlist_enabled() && !self.allowlist.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            return self.refuse(from, RefuseReason::NotAllowed, "this server only lets in players on its allowlist", out);
+        }
         if self.players.values().any(|p| p.name.eq_ignore_ascii_case(&name)) {
             return self.refuse(from, RefuseReason::NameTaken, "that name is in use", out);
+        }
+        let per_address = self.cfg.network.max_players_per_address as usize;
+        if per_address > 0 && self.players.values().filter(|p| p.addr.ip() == from.ip()).count() >= per_address {
+            let text = format!("this server allows {per_address} player(s) from one address");
+            return self.refuse(from, RefuseReason::TooManyFromAddress, &text, out);
         }
         let Some(id) = (1..=self.cfg.server.max_players).map(PlayerId).find(|id| !self.players.contains_key(id)) else {
             return self.refuse(from, RefuseReason::ServerFull, "the server is full", out);
@@ -515,6 +563,8 @@ impl Server {
             events.push(Event::Teleport { pos });
             p.teleport_to = Some(pos);
         }
+        // Validated at load: each line fits a Chat event.
+        events.extend(self.cfg.motd_lines().map(|line| Event::Chat { from: None, text: line.to_string() }));
         for ev in events {
             queue(&mut p, &ev);
         }
@@ -727,6 +777,141 @@ impl Server {
     /// Whether the ban list changed since the last call (so `main.rs` writes the file).
     pub fn take_bans_changed(&mut self) -> bool {
         std::mem::take(&mut self.bans_changed)
+    }
+
+    /// Whether only names on the allowlist may join (`server.allowlist` is set).
+    pub fn allowlist_enabled(&self) -> bool {
+        !self.cfg.server.allowlist.is_empty()
+    }
+
+    /// The allowlist, as loaded and changed since.
+    pub fn allowlist(&self) -> &[String] {
+        &self.allowlist
+    }
+
+    /// Replaces the allowlist (read from the allowlist file at start). Every entry must be a valid
+    /// player name; duplicates (ignoring ASCII case) are dropped.
+    pub fn set_allowlist(&mut self, names: Vec<String>) -> Result<(), String> {
+        let mut list: Vec<String> = Vec::with_capacity(names.len());
+        for name in names {
+            if !valid_name(&name) {
+                return Err(format!("{name:?} is not a valid player name"));
+            }
+            if !list.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                list.push(name);
+            }
+        }
+        self.allowlist = list;
+        Ok(())
+    }
+
+    /// Adds a name to the allowlist. `Ok(false)` when it was already there.
+    pub fn allow(&mut self, name: &str) -> Result<bool, String> {
+        if !self.allowlist_enabled() {
+            return Err("the allowlist is off; set server.allowlist in server.toml to use it".into());
+        }
+        if !valid_name(name) {
+            return Err(format!("{name:?} is not a valid player name"));
+        }
+        if self.allowlist.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            return Ok(false);
+        }
+        self.allowlist.push(name.to_string());
+        self.allowlist_changed = true;
+        tracing::info!(name, "allowed");
+        Ok(true)
+    }
+
+    /// Removes a name from the allowlist. `Ok(false)` when it was not there. A player of that name
+    /// who is joined stays joined.
+    pub fn disallow(&mut self, name: &str) -> Result<bool, String> {
+        if !self.allowlist_enabled() {
+            return Err("the allowlist is off; set server.allowlist in server.toml to use it".into());
+        }
+        let before = self.allowlist.len();
+        self.allowlist.retain(|n| !n.eq_ignore_ascii_case(name));
+        let removed = self.allowlist.len() < before;
+        self.allowlist_changed |= removed;
+        if removed {
+            tracing::info!(name, "disallowed");
+        }
+        Ok(removed)
+    }
+
+    /// Whether the allowlist changed since the last call (so `main.rs` writes the file).
+    pub fn take_allowlist_changed(&mut self) -> bool {
+        std::mem::take(&mut self.allowlist_changed)
+    }
+
+    /// Ends the current metrics window: traffic per second since the last call (or the first
+    /// call to the server) and the tick times the caller measured over it. `status` shows the
+    /// last finished window.
+    pub fn end_metrics_window(&mut self, now_us: u64, ticks: TickStats) -> Rates {
+        let start = *self.started_us.get_or_insert(now_us);
+        let (since_us, before) = self.window_start.unwrap_or((start, Metrics::default()));
+        let m = self.metrics;
+        let seconds = now_us.saturating_sub(since_us) as f64 / 1e6;
+        let per_s = |now: u64, then: u64| if seconds > 0.0 { now.saturating_sub(then) as f64 / seconds } else { 0.0 };
+        let rates = Rates {
+            seconds,
+            packets_in: per_s(m.packets_in, before.packets_in),
+            packets_out: per_s(m.packets_out, before.packets_out),
+            bytes_in: per_s(m.bytes_in, before.bytes_in),
+            bytes_out: per_s(m.bytes_out, before.bytes_out),
+        };
+        self.window_start = Some((now_us, m));
+        self.last_window = Some((rates, ticks));
+        rates
+    }
+
+    /// What `status` prints.
+    pub fn status(&self, now_us: u64) -> Vec<String> {
+        let up_s = now_us.saturating_sub(self.started_us.unwrap_or(now_us)) / 1_000_000;
+        let worlds: BTreeSet<u16> = self.registry.iter().map(|e| e.world.0).collect();
+        let shown: Vec<String> = worlds.iter().take(10).map(u16::to_string).collect();
+        let listed = match (shown.is_empty(), worlds.len() > shown.len()) {
+            (true, _) => String::new(),
+            (false, false) => format!(" ({})", shown.join(", ")),
+            (false, true) => format!(" ({}, ...)", shown.join(", ")),
+        };
+        let mut lines = vec![
+            format!("uptime {}h {:02}m {:02}s", up_s / 3600, up_s / 60 % 60, up_s % 60),
+            format!(
+                "players {}/{}, entities {}, worlds in use {}{listed}",
+                self.players.len(),
+                self.cfg.server.max_players,
+                self.registry.len(),
+                worlds.len()
+            ),
+        ];
+        match self.last_window {
+            Some((r, t)) => {
+                lines.push(format!(
+                    "last {:.0} s: in {:.1} packets/s {:.1} KiB/s, out {:.1} packets/s {:.1} KiB/s",
+                    r.seconds,
+                    r.packets_in,
+                    r.bytes_in / 1024.0,
+                    r.packets_out,
+                    r.bytes_out / 1024.0
+                ));
+                lines.push(format!(
+                    "ticks in that window: {}, mean {:.2} ms, max {:.2} ms (budget {:.2} ms)",
+                    t.ticks,
+                    t.mean_us as f64 / 1000.0,
+                    t.max_us as f64 / 1000.0,
+                    1000.0 / self.cfg.server.tick_rate as f64
+                ));
+            }
+            None => lines.push("no metrics window has finished yet".into()),
+        }
+        match &self.scripts {
+            Some(s) => lines.push(format!("resources running: {}", s.resources().count())),
+            None => lines.push("scripting is off".into()),
+        }
+        if self.allowlist_enabled() {
+            lines.push(format!("allowlist on: {} name(s)", self.allowlist.len()));
+        }
+        lines
     }
 
     fn report_vitals(&mut self, from: PlayerId, vitals: Vitals, now_us: u64) {
@@ -1042,16 +1227,45 @@ impl Server {
         }
     }
 
-    /// One line typed at the server console. Built in: `players`, `kick <id> [reason]`,
-    /// `tp <id> <x> <y> <z>` or `tp <id> <to-id>`, `health <id> <value>`,
-    /// `start|stop|restart <resource>`, `resources`; anything else goes to the commands resources
-    /// registered. Returns the datagrams to send and the lines to print.
+    /// One line typed at the server console. Built in: see [`CONSOLE_HELP`]; anything else goes to
+    /// the commands resources registered. Returns the datagrams to send and the lines to print.
     pub fn console(&mut self, line: &str, now_us: u64) -> (Out, Vec<String>) {
+        self.started_us.get_or_insert(now_us);
         let mut out = Out::new();
         let mut say = Vec::new();
         let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
         let Some((cmd, args)) = words.split_first() else { return (out, say) };
         match (cmd.as_str(), args) {
+            ("help", _) => say.push(CONSOLE_HELP.into()),
+            ("status", _) => say = self.status(now_us),
+            ("allow", name) if !name.is_empty() => {
+                let name = name.join(" ");
+                say.push(match self.allow(&name) {
+                    Ok(true) => format!("allowed {name}"),
+                    Ok(false) => format!("{name} is already allowed"),
+                    Err(e) => e,
+                });
+            }
+            ("disallow", name) if !name.is_empty() => {
+                let name = name.join(" ");
+                say.push(match self.disallow(&name) {
+                    Ok(true) if self.players.values().any(|p| p.name.eq_ignore_ascii_case(&name)) => {
+                        format!("removed {name} from the allowlist; they stay joined until they leave or are kicked")
+                    }
+                    Ok(true) => format!("removed {name} from the allowlist"),
+                    Ok(false) => format!("{name} is not on the allowlist"),
+                    Err(e) => e,
+                });
+            }
+            ("allowlist", _) => {
+                if !self.allowlist_enabled() {
+                    say.push("the allowlist is off; anyone not banned may join".into());
+                } else if self.allowlist.is_empty() {
+                    say.push("the allowlist is on and empty: nobody may join".into());
+                } else {
+                    say.push(format!("allowed ({}): {}", self.allowlist.len(), self.allowlist.join(", ")));
+                }
+            }
             ("players", _) => {
                 if self.players.is_empty() {
                     say.push("no players".into());
@@ -1126,6 +1340,7 @@ impl Server {
                 _ => say.push(format!("no player {id}")),
             },
             ("resources", _) => match &self.scripts {
+                Some(s) if s.resources().next().is_none() => say.push("no resources running".into()),
                 Some(s) => say.push(format!("running: {}", s.resources().collect::<Vec<_>>().join(", "))),
                 None => say.push("scripting is off".into()),
             },
@@ -1139,9 +1354,14 @@ impl Server {
                     return (out, say);
                 };
                 self.sync_script_view();
-                match self.scripts.as_mut().expect("checked").load_dir(&dir, name) {
-                    Ok(()) => say.push(format!("started {name}")),
-                    Err(e) => say.push(format!("start failed: {e}")),
+                let scripts = self.scripts.as_mut().expect("checked");
+                let was_running = scripts.resources().any(|r| r == name.as_str());
+                // A failed start leaves the resource stopped (the old copy is stopped first).
+                match (scripts.load_dir(&dir, name), was_running) {
+                    (Ok(()), true) => say.push(format!("restarted {name}")),
+                    (Ok(()), false) => say.push(format!("started {name}")),
+                    (Err(e), true) => say.push(format!("restart failed, {name} is stopped: {e}")),
+                    (Err(e), false) => say.push(format!("start failed: {e}")),
                 }
             }
             ("stop", [name]) => {
@@ -1154,10 +1374,7 @@ impl Server {
             _ => {
                 let handled = self.scripts.as_mut().is_some_and(|s| s.command(cmd, args));
                 if !handled {
-                    say.push(
-                        "commands: players, say <text>, kick <id> [reason], ban <id> [reason], unban <name|address>, bans, tp <id> <x> <y> <z>|<to-id>, health <id> <value>, world <id> <n>, resources, start|stop|restart <resource>, quit; and those resources add"
-                            .into(),
-                    );
+                    say.push(CONSOLE_HELP.into());
                 }
             }
         }
@@ -1186,6 +1403,7 @@ impl Server {
     /// One server tick: timeouts, world clock, ownership migration, interest and snapshots.
     pub fn tick(&mut self, now_us: u64) -> Out {
         self.clock_base_us.get_or_insert(now_us);
+        self.started_us.get_or_insert(now_us);
         let mut out = Out::new();
         let timeout_us = self.cfg.network.timeout_ms * 1000;
         let silent: Vec<PlayerId> =
