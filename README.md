@@ -1,16 +1,17 @@
 # ViceMP
 
-An open-source, general-purpose multiplayer platform for the Xbox Series build of GTA VI
-running on Windows through the [Vodka](https://github.com/skuza-oss/vodka) compatibility layer: a dedicated
-server, a client plugin and a documented wire protocol. ViceMP is a platform, not a gamemode.
+![ViceMP project banner](docs/branding/banner.png)
+
+ViceMP is an open-source multiplayer platform in development for Windows. It includes a
+dedicated server, a client plugin for the [Vodka](https://github.com/skuza-oss/vodka)
+compatibility layer, and a documented wire protocol.
 
 **Status: Phase 2, first real session.** Two simulated clients have joined the dedicated server
 over UDP. Under Vodka, the plugin joined a server on the same PC. Separate in-game experiments
 verified reading player position and spawning and removing one pedestrian. Two-machine
 multiplayer remains unverified. See the [verification record](COMPATIBILITY.md#5-verification-record).
 
-ViceMP is not affiliated with Rockstar Games, Take-Two or Microsoft, never contacts their
-services, and ships no game files. You need your own legally obtained copy of the game.
+ViceMP is an independent project. It ships no game files and does not connect to official services.
 
 ## Quick start (simulated clients)
 
