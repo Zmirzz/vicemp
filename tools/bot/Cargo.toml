@@ -11,6 +11,7 @@ publish.workspace = true
 vicemp-protocol.workspace = true
 vicemp-client-core.workspace = true
 vicemp-game-api-mock.workspace = true
+ctrlc.workspace = true
 
 [lints]
 workspace = true

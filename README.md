@@ -19,6 +19,8 @@ ViceMP is an independent project. It ships no game files and does not connect to
 cargo run --release -p vicemp-server -- --config server/server.toml
 cargo run --release -p vicemp-server -- --query 127.0.0.1:7788   # name, version, players
 cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f
+# load test: 20 bots chatting, fighting and rejoining for a minute, then a summary
+cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 20 --build b99f876b74d4a77f --chat 5 --fight 2 --churn 10 --seconds 60 --quiet
 ```
 
 ## Project site
