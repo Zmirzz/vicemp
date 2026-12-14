@@ -36,6 +36,9 @@ Read this before changing anything. CONTRIBUTING.md applies too; where they diff
 
 ## Before you finish
 
+After each milestone push, check the README and any affected documentation against the
+shipped behavior. Update stale instructions and verification status, then push the docs too.
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings

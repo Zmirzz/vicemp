@@ -39,10 +39,11 @@
 #                        it would use a bindings.ini beside vodka.exe
 # Not applied: the MFG unlocker (the launcher writes a file beside vodka.exe for it).
 [CmdletBinding()]
-param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name, [string]$ServerKey)
+param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name, [string]$ServerKey, [switch]$ClientScripts)
 
 $ErrorActionPreference = 'Stop'
 function Fail([string]$msg) { Write-Host "vodka-test: $msg" -ForegroundColor Red; exit 1 }
+if ($ClientScripts -and -not $Server) { Fail '-ClientScripts needs -Server host:port' }
 
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Portable) { $Portable = if ($env:VICEMP_PORTABLE) { $env:VICEMP_PORTABLE } else { Join-Path $repo 'portable' } }
@@ -142,6 +143,7 @@ if ($ServerKey) {
 }
 # The plugin remembers server keys only here (portable\known_servers.txt), never elsewhere.
 $envs.VICEMP_PORTABLE = $Portable
+if ($ClientScripts) { $envs.VICEMP_CLIENT_SCRIPTS = '1' }
 if ($experiments) { $envs.VICEMP_EXPERIMENT = $experiments -join ',' }
 $theme = if ($cfg -and $cfg.theme) { $cfg.theme } else { $null }
 $themeParts = @(Opt $theme 'preset' 'zinc')
@@ -224,7 +226,7 @@ Write-Host "Command:    vodka.exe $($argv -join ' ')"
 foreach ($k in $envs.Keys) { Write-Host ("  {0}={1}" -f $k, $envs[$k]) }
 if ($DryRun) { Write-Host 'Dry run: nothing started, nothing written.'; exit 0 }
 
-foreach ($k in $managed + 'VICEMP_PROBE', 'VICEMP_EXPERIMENT', 'VICEMP_SERVER', 'VICEMP_NAME', 'VICEMP_SERVER_KEY', 'VICEMP_PORTABLE') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+foreach ($k in $managed + 'VICEMP_PROBE', 'VICEMP_EXPERIMENT', 'VICEMP_SERVER', 'VICEMP_NAME', 'VICEMP_SERVER_KEY', 'VICEMP_PORTABLE', 'VICEMP_CLIENT_SCRIPTS') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
 foreach ($k in $envs.Keys) { Set-Item -LiteralPath "Env:$k" -Value $envs[$k] }
 $pluginLog = if ($NoScriptHook) { Join-Path $mods 'vicemp.log' } else { Join-Path $mods 'shvi\plugins\vicemp.log' }
 Write-Host "Starting. The plugin log is $pluginLog$(if (-not $NoScriptHook) { "; ScriptHook VI's is $(Join-Path $mods 'shvi\shvi.log')" })"

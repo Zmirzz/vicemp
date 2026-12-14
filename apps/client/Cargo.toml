@@ -21,6 +21,7 @@ vicemp-protocol.workspace = true
 vicemp-transport.workspace = true
 vicemp-client-core.workspace = true
 vicemp-secure.workspace = true
+vicemp-scripting.workspace = true
 
 [dev-dependencies]
 vicemp-server.workspace = true
@@ -29,9 +30,11 @@ vicemp-server.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
     "Win32_UI_Input_KeyboardAndMouse",
 ] }
 

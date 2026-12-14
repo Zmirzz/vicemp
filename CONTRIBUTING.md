@@ -64,6 +64,11 @@ to a server trusts that key and remembers it in `portable\known_servers.txt`; la
 a server with another key. `-ServerKey <64 hex digits>` pins it instead. A
 `ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
 
+**Local client scripts.** Add a UTF-8 `client.lua` to the portable folder you are using and
+pass `-ClientScripts` alongside `-Server`. `-DryRun` shows whether the opt-in flag would be
+set. See [the sandbox API and example](docs/scripting.md#local-client-scripts). This path
+has been built and tested with mocked game state. Verification in a running game is pending.
+
 **The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play
 does (same command and options, mirrored from Vodka v0.7.0 `launcher/src-tauri/src/process.rs`),
 with options from `portable\launch.json`, else read from the Vodka launcher's settings. It

@@ -865,6 +865,7 @@ dependencies = [
  "vicemp-game-api",
  "vicemp-protocol",
  "vicemp-scripthook",
+ "vicemp-scripting",
  "vicemp-secure",
  "vicemp-server",
  "vicemp-transport",

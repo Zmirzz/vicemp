@@ -7,7 +7,8 @@
 //! testable without a server.
 //!
 //! Rules (ROADMAP Phase 3, ARCHITECTURE.md D8, AGENTS.md rule 6):
-//! - **Server side only.** Scripts are read from the server's own disk and never sent to clients.
+//! - **Local source.** Server resources are read from the server's own disk and never sent to
+//!   clients. The separate [client] runtime has its own read-only API.
 //! - **Each resource has its own Luau state**, in Luau's sandbox mode: the standard library is
 //!   read-only, there is no `io`, `os.execute`, `require` or `loadstring`-from-bytecode, and
 //!   resources cannot see each other's globals.
@@ -29,6 +30,22 @@ use std::time::{Duration, Instant};
 
 use mlua::{Function, Lua, MultiValue, RegistryKey, Table, Value, VmState, WeakLua};
 use serde::{Deserialize, Serialize};
+
+pub mod client;
+
+fn limit_state(lua: &Lua, limits: Limits) -> mlua::Result<Rc<Cell<Instant>>> {
+    lua.set_memory_limit(limits.memory_bytes)?;
+    let deadline = Rc::new(Cell::new(Instant::now() + limits.call_budget));
+    let interrupt_deadline = deadline.clone();
+    lua.set_interrupt(move |_| {
+        if Instant::now() > interrupt_deadline.get() {
+            Err(mlua::Error::runtime("the script ran longer than its time budget"))
+        } else {
+            Ok(VmState::Continue)
+        }
+    });
+    Ok(deadline)
+}
 
 /// What a script may know about a connected player.
 #[derive(Clone, Debug, PartialEq)]
@@ -414,18 +431,7 @@ impl ScriptHost {
         config: &Data,
     ) -> mlua::Result<Resource> {
         let lua = Lua::new();
-        lua.set_memory_limit(self.limits.memory_bytes)?;
-        let deadline = Rc::new(Cell::new(Instant::now() + self.limits.call_budget));
-        {
-            let deadline = deadline.clone();
-            lua.set_interrupt(move |_| {
-                if Instant::now() > deadline.get() {
-                    Err(mlua::Error::runtime("the script ran longer than its time budget"))
-                } else {
-                    Ok(VmState::Continue)
-                }
-            });
-        }
+        let deadline = limit_state(&lua, self.limits)?;
         lua.set_app_data(Own { name: name.to_string(), permissions, store, ..Own::default() });
         lua.set_app_data(self.shared.clone());
         let vicemp = api(&lua)?;

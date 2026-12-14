@@ -589,11 +589,12 @@ impl<P: PedOps> GameApi for WithLocal<'_, P> {
 // ---- the link between the session fiber and the network thread ------------------------------
 
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use vicemp_client_core::{ClientConfig, SecureSession};
+use vicemp_client_core::{ClientConfig, Phase, SecureSession};
+use vicemp_scripting::client::Snapshot;
 
 /// What the fiber hands the network thread: never I/O on the game thread (AGENTS.md rule 9).
 pub enum ToNet {
@@ -608,6 +609,9 @@ pub enum ToNet {
 pub struct Link {
     pub to_net: Sender<ToNet>,
     pub from_net: Mutex<Receiver<Vec<u8>>>,
+    /// Taken once by the session fiber when local scripting is enabled.
+    #[cfg(windows)]
+    pub(crate) script_samples: Mutex<Option<SyncSender<Snapshot>>>,
     pub cfg: ClientConfig,
     pub server: SocketAddr,
     /// The key the server must prove it holds: pinned, or remembered from an earlier join.
@@ -684,6 +688,8 @@ pub struct Runner<P: PedOps> {
     chat_mode_logged: bool,
     /// The server's key was handed to the network thread.
     key_reported: bool,
+    script_samples: Option<SyncSender<Snapshot>>,
+    next_script_sample_us: u64,
 }
 
 impl<P: PedOps> Runner<P> {
@@ -700,7 +706,14 @@ impl<P: PedOps> Runner<P> {
             last_status: now,
             chat_mode_logged: false,
             key_reported: false,
+            script_samples: None,
+            next_script_sample_us: 0,
         }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn set_script_samples(&mut self, samples: SyncSender<Snapshot>) {
+        self.script_samples = Some(samples);
     }
 
     fn now_us(&self) -> u64 {
@@ -719,6 +732,7 @@ impl<P: PedOps> Runner<P> {
         for b in self.session.poll(now, &mut WithLocal { game: &mut self.game, local }) {
             let _ = out.send(ToNet::Send(b));
         }
+        self.sample_client_script(now, in_world);
         // Only a key the channel accepted: a refused impostor's key is never remembered.
         if !self.key_reported && self.session.channel().is_established() {
             if let Some(k) = self.session.server_key() {
@@ -756,6 +770,31 @@ impl<P: PedOps> Runner<P> {
                 k.health_set,
                 c.actions
             )));
+        }
+    }
+
+    fn sample_client_script(&mut self, now_us: u64, in_world: bool) {
+        let Some(samples) = &self.script_samples else { return };
+        let player_id = match self.session.phase() {
+            Phase::Joined { player } => player.0,
+            Phase::Connecting => return,
+            Phase::Refused { .. } | Phase::Disconnected { .. } => {
+                self.script_samples = None;
+                return;
+            }
+        };
+        if !in_world || now_us < self.next_script_sample_us {
+            return;
+        }
+        self.next_script_sample_us = now_us.saturating_add(1_000_000);
+        let sample = Snapshot {
+            player_id,
+            player_count: self.session.players.len(),
+            rtt_ms: self.session.rtt_us().map(|us| us / 1000),
+            world_minutes: self.session.world_time().map(|(minutes, _)| minutes),
+        };
+        if matches!(samples.try_send(sample), Err(TrySendError::Disconnected(_))) {
+            self.script_samples = None;
         }
     }
 
@@ -817,6 +856,7 @@ impl<P: PedOps> Runner<P> {
 
     /// Leaves the server and deletes every remote ped.
     pub fn stop(&mut self, out: &Sender<ToNet>) {
+        self.script_samples = None;
         if let Some(b) = self.session.bye() {
             let _ = out.send(ToNet::Send(b));
         }
@@ -1178,6 +1218,9 @@ mod tests {
             })
             .collect();
         let channels: Vec<_> = (0..2).map(|_| std::sync::mpsc::channel::<ToNet>()).collect();
+        let (samples_tx, samples_rx) = std::sync::mpsc::sync_channel(1);
+        runners[0].set_script_samples(samples_tx);
+        let mut script_samples = Vec::new();
         let mut inboxes: Vec<Vec<Vec<u8>>> = vec![Vec::new(), Vec::new()];
         let start = Instant::now();
         let mut logs: Vec<String> = Vec::new();
@@ -1234,8 +1277,12 @@ mod tests {
                     inboxes[j].push(bytes);
                 }
             }
+            script_samples.extend(samples_rx.try_iter());
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert!((1..=3).contains(&script_samples.len()), "{script_samples:?}");
+        assert!(script_samples.iter().all(|sample| sample.player_id == 1), "{script_samples:?}");
+        assert!(script_samples.iter().any(|sample| sample.player_count == 2), "{script_samples:?}");
         let a = &runners[0].game;
         let b = &runners[1].game;
         assert_eq!(a.counts.created, 1, "alpha shows bravo once: {logs:?}");

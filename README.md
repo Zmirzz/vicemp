@@ -6,33 +6,49 @@ ViceMP is an open-source multiplayer platform in development for Windows. It inc
 dedicated server, a client plugin for the [Vodka](https://github.com/skuza-oss/vodka)
 compatibility layer, and a documented wire protocol.
 
-**Status: Phase 2, first real session.** Two simulated clients have joined the dedicated server
-over UDP. Under Vodka, the plugin joined a server on the same PC. Separate in-game experiments
-verified reading player position and spawning and removing one pedestrian. Two-machine
-multiplayer remains unverified. See the [verification record](COMPATIBILITY.md#5-verification-record).
+**Status:** Two game clients on one PC joined a protocol 2 session under Vodka, saw each
+other move, and exchanged damage. Protocol 4 adds encrypted sessions, compressed snapshots
+and player pings. Its networking is verified with simulated clients and UDP loopback.
+Two-machine in-game multiplayer, the protocol 4 client in-game, and local client scripts
+under Vodka still need verification. See the [verification record](COMPATIBILITY.md#5-verification-record).
 
 ViceMP is an independent project. It ships no game files and does not connect to official services.
 
 ## Quick start (simulated clients)
 
+Start the dedicated server:
+
 ```sh
 cargo run --release -p vicemp-server -- --config server/server.toml
-cargo run --release -p vicemp-server -- --query 127.0.0.1:7788   # name, version, players
-cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f
-# load test: 20 bots chatting, fighting and rejoining for a minute, then a summary
-cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 20 --build b99f876b74d4a77f --chat 5 --fight 2 --churn 10 --seconds 60 --quiet
 ```
 
-Traffic between clients and the server is encrypted and authenticated (Noise NX, `crates/secure`).
-The server makes `server/server.key` on its first start and logs its public key; bots and the
-plugin can pin it (`--server-key`, `vodka-test.cmd -ServerKey`), and the plugin otherwise trusts
-and remembers it on the first join. See [SECURITY.md](SECURITY.md) for what this does and does not
-protect.
+From another terminal, query it or join with two bots:
+
+```sh
+cargo run --release -p vicemp-server -- --query 127.0.0.1:7788   # name, version, players
+cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f
+```
+
+Protocol 4 sessions use Noise NX. The server makes `server/server.key` on its first start and
+logs its public key. Bots and the plugin can pin it with `--server-key` or `-ServerKey`,
+respectively. The plugin remembers the key on first use when no pin is supplied. See
+[SECURITY.md](SECURITY.md) for session and public query behavior.
 
 Every server setting is documented in [server/server.toml](server/server.toml): password, bans,
 an optional allowlist, a per-address player cap, a message of the day and an optional log file.
 Type `help` at the server console for its commands (`status`, `players`, `kick`, `ban`, `allow`,
 resources and more); [docs/scripting.md](docs/scripting.md#the-server-console) describes them.
+For load testing, deployment, and server settings, see the [server guide](docs/server.md).
+
+## Luau scripting
+
+Server resources handle events and console commands. For local client scripting, put
+`client.lua` in your ViceMP portable folder and opt in with
+`scripts\vodka-test.cmd -Server 127.0.0.1:7788 -ClientScripts`. Client scripts receive
+read-only session snapshots and can write bounded messages to `vicemp.log`. File access,
+network access, gameplay commands and native calls are outside the sandbox API. See the
+[client script example](docs/scripting.md#local-client-scripts) and
+[portable setup instructions](CONTRIBUTING.md#build-and-test).
 
 ## Project site
 
@@ -54,7 +70,7 @@ pushes to `main` that change the site or workflow deploy automatically.
 | [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) | How to contribute |
 | [docs/server.md](docs/server.md) | Running a server: files, console, queries, load tests, service |
 | [docs/protocol/wire.md](docs/protocol/wire.md) | Wire protocol |
-| [docs/scripting.md](docs/scripting.md) | Server scripting (Luau resources) |
+| [docs/scripting.md](docs/scripting.md) | Server resources and local client scripts in Luau |
 
 ## Licence
 

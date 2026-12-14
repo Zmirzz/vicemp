@@ -304,7 +304,33 @@ a shared network count together, so raise it for LAN events.
 `[spawn] points = [[x, y, z], ...]` in `server.toml`: each joining player is moved to the next one
 in turn. Empty (the default) leaves players where their game has them.
 
-## Not yet
+## Local client scripts
 
-There are no client scripts, no per-player data the server keeps for you beyond `vicemp.store`,
-and nothing drawn in the game besides the chat box.
+Put a UTF-8 `client.lua` (up to 64 KiB) in your own ViceMP portable folder. Opt in when
+starting a portable session with `scripts\vodka-test.cmd -Server host:port -ClientScripts`.
+For a custom `-Portable` folder, put the script in that folder on a local disk.
+
+The script returns one callback. The client samples a joined session at most once per second
+while the player is in the world. The snapshot contains `playerId`, `playerCount` (including
+you), `rttMs` and `worldMinutes`. The last two are `nil` until measured or received.
+
+```lua
+local previousCount = nil
+
+return function(view)
+    if view.playerCount ~= previousCount then
+        previousCount = view.playerCount
+        print(string.format("Players connected: %d", previousCount))
+    end
+end
+```
+
+The worker uses an 8 MiB Luau memory limit and a 10 ms interrupt budget per script call.
+`print` takes one string and writes up to four lines per call to `vicemp.log`, with a
+256-byte limit per line. A script error stops the script for the current run. Busy workers
+skip samples. Scripts run off the game and network threads. They can keep local Lua state
+and read the snapshot. The API gives them no access to files, sockets, gameplay commands
+or natives. The server sends session data only. Restart the client to load a changed script.
+
+The sandbox and snapshot delivery were tested with mock game state. In-game verification is
+pending.
