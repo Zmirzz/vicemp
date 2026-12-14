@@ -23,6 +23,12 @@ cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b
 cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 20 --build b99f876b74d4a77f --chat 5 --fight 2 --churn 10 --seconds 60 --quiet
 ```
 
+Traffic between clients and the server is encrypted and authenticated (Noise NX, `crates/secure`).
+The server makes `server/server.key` on its first start and logs its public key; bots and the
+plugin can pin it (`--server-key`, `vodka-test.cmd -ServerKey`), and the plugin otherwise trusts
+and remembers it on the first join. See [SECURITY.md](SECURITY.md) for what this does and does not
+protect.
+
 Every server setting is documented in [server/server.toml](server/server.toml): password, bans,
 an optional allowlist, a per-address player cap, a message of the day and an optional log file.
 Type `help` at the server console for its commands (`status`, `players`, `kick`, `ban`, `allow`,

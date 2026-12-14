@@ -5,7 +5,8 @@
 name = "ViceMP Server"
 bind = "0.0.0.0:7788"
 max_players = 32
-# Empty: anyone may join. Set one to require it (proved with a salted SHA-256, never sent).
+# Empty: anyone may join. Set one to require it (proved with a salted SHA-256 inside the
+# encrypted channel; the password itself is never sent).
 password = ""
 tick_rate = 20
 # The ban list (console: ban, unban, bans), relative to this file. Written when bans change.
@@ -23,6 +24,12 @@ motd = ""
 # server folder (e.g. "logs/server.log"; the folder is created). Empty: stderr only.
 log_file = ""
 
+# The server's secret key for the encrypted channel, relative to this file. Made on the first
+# start if missing; its public half is printed at startup ("server key ..."). Players can pin
+# that public key; clients that joined before remember it and refuse a server that has another.
+# Keep the file secret and back it up: a new key makes every client that knew the old one refuse.
+key = "server.key"
+
 [game]
 # The game build every client must run (first 16 hex digits of the original executable's
 # BLAKE3). b99f876b74d4a77f is Xbox Series 1.0.2.1. Empty accepts any build, including bots.
@@ -32,6 +39,9 @@ required_build = "b99f876b74d4a77f"
 timeout_ms = 10000
 max_packets_per_second = 120
 max_hellos_per_second = 50
+# Encrypted-channel handshakes answered per second from everyone together (each costs the
+# server two X25519 operations; replies are never larger than the request).
+max_handshakes_per_second = 50
 # Snapshot bytes a second per player. An entity update takes about 16 bytes as a delta from
 # what the player acknowledged, at most 33 in full, plus 29 bytes a datagram (16 updates each).
 max_send_bytes_per_second = 65536

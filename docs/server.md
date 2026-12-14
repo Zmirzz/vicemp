@@ -25,6 +25,9 @@ All paths are relative to the config file, so a server folder can be copied or m
 | File or folder | Key | Written when |
 |---|---|---|
 | `bans.toml` | `[server] bans` | the ban list changes; read at start (a broken file stops the start) |
+| `server.key` | `[server] key` | first start, if missing. Keep it private and retain it across restarts |
+| Allowlist file | `[server] allowlist` | allowlist changes, when enabled |
+| Log file | `[server] log_file` | each log entry, when enabled |
 | `data/<resource>.toml` | `[resources] data` | resources store values (`vicemp.store`): changed values each server tick, and on stop |
 | `resources/<name>/` | `[resources] dir` | never: your scripts |
 
@@ -66,6 +69,8 @@ target/release/vicemp-bot --server 127.0.0.1:7788 --count 20 --chat 5 --fight 2 
 
 The bots chat, report hits on each other and leave and rejoin, then print a summary. Set
 `[game] required_build = ""` on a test server, or pass the same `--build` it requires.
+Set `[network] max_players_per_address = 0` on a localhost test server to run more than four
+bots from the same IP. Use `--server-key HEX` to pin the server's public key, printed at startup.
 `scripts/smoke.sh` does a short run of all of this and is what CI runs on every push.
 
 Bots prove the server and the network protocol only. Nothing about the game itself is tested
@@ -103,5 +108,6 @@ not ship or recommend a service wrapper.
 
 ## Security
 
-Read `SECURITY.md` before running a public server. In short, traffic is not encrypted yet, so
-do not reuse a valuable password as the server password, and bans are by name and address only.
+Read `SECURITY.md` before running a public server. Protocol 4 encrypts sessions using Noise NX.
+Share the public key with players so they can pin it for the first connection. Server queries
+remain public, and bans are by name and address.

@@ -54,6 +54,12 @@
 //!
 //! Every native past create, move and delete is optional: [`PedOps`] answers `None` or `false` when
 //! it is not bound in the running build, and the matching capability is then left out.
+//!
+//! - **Network**: the session runs over the secure channel ([`SecureSession`], `vicemp-secure`):
+//!   every datagram is sealed except the handshake. The server's key is checked against a pinned or
+//!   remembered one ([`crate::known_servers`]); a new server's key is remembered by the network
+//!   thread, never the game thread. The handshake's two X25519 operations run once, on the fiber.
+//!   Compile-checked and tested against the real server over loopback only; not yet run in game.
 
 use std::collections::BTreeMap;
 
@@ -587,12 +593,15 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use vicemp_client_core::{ClientConfig, ClientSession};
+use vicemp_client_core::{ClientConfig, SecureSession};
 
 /// What the fiber hands the network thread: never I/O on the game thread (AGENTS.md rule 9).
 pub enum ToNet {
     Send(Vec<u8>),
     Log(String),
+    /// The secure channel is up and the server proved it holds this key; the network thread
+    /// remembers it ([`crate::known_servers`]) when it was not pinned or known already.
+    ServerKey([u8; 32]),
 }
 
 /// Set by the plugin thread once the socket is open; the fiber starts when it is.
@@ -601,6 +610,8 @@ pub struct Link {
     pub from_net: Mutex<Receiver<Vec<u8>>>,
     pub cfg: ClientConfig,
     pub server: SocketAddr,
+    /// The key the server must prove it holds: pinned, or remembered from an earlier join.
+    pub server_key: Option<[u8; 32]>,
 }
 
 pub static LINK: OnceLock<Link> = OnceLock::new();
@@ -622,14 +633,16 @@ pub fn open(server: &str) -> Result<(SocketAddr, UdpSocket), String> {
     Ok((addr, sock))
 }
 
-/// The network thread: datagrams from `server` go to `inbound`; what the fiber sends goes out, and
-/// its log lines go to `log`. Returns when the fiber's side is gone.
+/// The network thread: datagrams from `server` go to `inbound`; what the fiber sends goes out, its
+/// log lines go to `log`, and the server key it reports goes to `on_key`. Returns when the fiber's
+/// side is gone.
 pub fn run_network(
     sock: &UdpSocket,
     server: SocketAddr,
     outbound: &Receiver<ToNet>,
     inbound: &Sender<Vec<u8>>,
     log: &dyn Fn(&str),
+    on_key: &dyn Fn(&[u8; 32]),
 ) {
     let mut buf = [0u8; 2048];
     loop {
@@ -651,6 +664,7 @@ pub fn run_network(
                     let _ = sock.send_to(&b, server);
                 }
                 Ok(ToNet::Log(l)) => log(&l),
+                Ok(ToNet::ServerKey(k)) => on_key(&k),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
             }
@@ -660,7 +674,7 @@ pub fn run_network(
 
 /// One poll of the session, as the fiber runs it every tick.
 pub struct Runner<P: PedOps> {
-    pub session: ClientSession,
+    pub session: SecureSession,
     pub game: ShviGame<P>,
     pub chat: ChatUi,
     pub scoreboard: ScoreboardUi,
@@ -668,19 +682,24 @@ pub struct Runner<P: PedOps> {
     last_status: Instant,
     /// The chat mode was logged.
     chat_mode_logged: bool,
+    /// The server's key was handed to the network thread.
+    key_reported: bool,
 }
 
 impl<P: PedOps> Runner<P> {
-    pub fn new(cfg: ClientConfig, ops: P) -> Self {
+    /// `server_key`: the key the server must prove it holds (`None`: any, reported for the
+    /// network thread to remember).
+    pub fn new(cfg: ClientConfig, server_key: Option<[u8; 32]>, ops: P) -> Self {
         let now = Instant::now();
         Self {
-            session: ClientSession::new(cfg),
+            session: SecureSession::new(cfg, server_key),
             game: ShviGame::new(ops),
             chat: ChatUi::default(),
             scoreboard: ScoreboardUi::default(),
             start: now,
             last_status: now,
             chat_mode_logged: false,
+            key_reported: false,
         }
     }
 
@@ -699,6 +718,13 @@ impl<P: PedOps> Runner<P> {
         let in_world = local.is_ok();
         for b in self.session.poll(now, &mut WithLocal { game: &mut self.game, local }) {
             let _ = out.send(ToNet::Send(b));
+        }
+        // Only a key the channel accepted: a refused impostor's key is never remembered.
+        if !self.key_reported && self.session.channel().is_established() {
+            if let Some(k) = self.session.server_key() {
+                self.key_reported = true;
+                let _ = out.send(ToNet::ServerKey(k));
+            }
         }
         self.step_chat(now, in_world, out);
         for l in self.session.take_log().into_iter().chain(self.game.take_log()) {
@@ -1126,6 +1152,11 @@ mod tests {
     #[test]
     fn two_clients_see_each_other_through_the_server() {
         let mut server = vicemp_server::Server::new(vicemp_server::Config::default()).unwrap();
+        let mut secure = vicemp_secure::ServerEndpoint::new(
+            vicemp_secure::ServerKey::generate().unwrap(),
+            vicemp_server::Config::default().secure_limits(),
+        );
+        let key = secure.public_key();
         let addrs: [SocketAddr; 2] = ["127.0.0.1:1001".parse().unwrap(), "127.0.0.1:1002".parse().unwrap()];
         let mut runners: Vec<Runner<Fake>> = [("alpha", [10.0, 0.0, 5.0]), ("bravo", [20.0, 0.0, 5.0])]
             .into_iter()
@@ -1137,13 +1168,20 @@ mod tests {
                 } else {
                     Ui { notify: true, ..Ui::default() }
                 };
-                Runner::new(cfg, Fake { owner_every: 1, pos: Some(pos), features: ALL, me: (200, 200), ui, ..Fake::default() })
+                // alpha pins the server's key; bravo trusts on first use.
+                let pin = (name == "alpha").then_some(key);
+                Runner::new(
+                    cfg,
+                    pin,
+                    Fake { owner_every: 1, pos: Some(pos), features: ALL, me: (200, 200), ui, ..Fake::default() },
+                )
             })
             .collect();
         let channels: Vec<_> = (0..2).map(|_| std::sync::mpsc::channel::<ToNet>()).collect();
         let mut inboxes: Vec<Vec<Vec<u8>>> = vec![Vec::new(), Vec::new()];
         let start = Instant::now();
         let mut logs: Vec<String> = Vec::new();
+        let mut keys: Vec<[u8; 32]> = Vec::new();
         let mut hurt = false;
         let (mut opened, mut typed) = (false, false);
         let mut blocked_before_tab = 0;
@@ -1179,17 +1217,19 @@ mod tests {
                 while let Ok(m) = channels[i].1.try_recv() {
                     match m {
                         ToNet::Send(b) => {
-                            for (to, bytes) in server.handle(addrs[i], &b, now) {
+                            let from = addrs[i];
+                            for (to, bytes) in secure.receive(from, &b, now, |p| server.handle(from, p, now)) {
                                 if let Some(j) = addrs.iter().position(|a| *a == to) {
                                     inboxes[j].push(bytes);
                                 }
                             }
                         }
                         ToNet::Log(l) => logs.push(l),
+                        ToNet::ServerKey(k) => keys.push(k),
                     }
                 }
             }
-            for (to, bytes) in server.tick(now) {
+            for (to, bytes) in secure.seal(server.tick(now)) {
                 if let Some(j) = addrs.iter().position(|a| *a == to) {
                     inboxes[j].push(bytes);
                 }
@@ -1229,6 +1269,9 @@ mod tests {
         );
         assert!(a.ops.drawn.iter().any(|d| matches!(d, Draw::Text { text, .. } if text.ends_with(" ms"))), "alpha's own ping");
         assert_eq!(a.ops.blocked_ticks, blocked_before_tab, "holding Tab keeps no keys from the game");
+        // Both reported the server's key once, for the network thread to remember.
+        assert_eq!(keys, [key, key]);
+        assert!(logs.iter().any(|l| l.contains("secure channel up")), "{logs:?}");
     }
 
     #[test]

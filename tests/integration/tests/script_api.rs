@@ -114,7 +114,7 @@ fn resources_hear_each_other_start_and_stop() {
     for c in &mut sim.clients {
         assert_eq!(c.session.take_chat(), [ChatLine { from: None, text: "bank started; running: watcher bank".into() }]);
     }
-    assert_eq!(sim.console("restart bank"), ["started bank"]);
+    assert_eq!(sim.console("restart bank"), ["restarted bank"]);
     sim.run_for(S);
     let texts: Vec<String> = sim.clients[1].session.take_chat().into_iter().map(|l| l.text).collect();
     assert_eq!(texts, ["bank stopped", "bank started; running: watcher bank"]);

@@ -33,6 +33,8 @@ cat > "$dir/server.toml" <<EOF
 name = "Smoke test"
 bind = "$ADDR"
 max_players = 16
+[network]
+max_players_per_address = 0
 [game]
 required_build = ""
 EOF

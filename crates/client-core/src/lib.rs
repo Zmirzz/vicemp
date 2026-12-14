@@ -4,11 +4,17 @@
 //! one step against the game and returns the datagrams to send. The client plugin calls `poll`
 //! from its game-thread tick and moves datagrams through its network thread; simulated clients
 //! (`tools/bot`, `tests/integration`) call the same code against `vicemp-game-api-mock`.
+//! All of them run it as a [`SecureSession`], which seals and opens every datagram with the
+//! secure channel (`vicemp-secure`) while the session underneath works on plaintext packets.
 //!
 //! Remote entities are mirrored through [`GameApi`]: created when they enter this client's
 //! interest, moved every poll from the interpolation buffer, destroyed when they leave. When
 //! the game adapter does not support a kind, the entity is still tracked as data (its state is
 //! available for UI such as name tags) and the gap is reported once in [`ClientSession::take_log`].
+
+mod secure;
+
+pub use secure::SecureSession;
 
 use std::collections::BTreeMap;
 
@@ -224,6 +230,14 @@ impl ClientSession {
 
     pub fn weather(&self) -> Option<u32> {
         self.weather
+    }
+
+    /// Ends a session that has not joined, with `why` (the secure channel failed under it).
+    pub fn abort(&mut self, why: String) {
+        if self.phase == Phase::Connecting {
+            self.log.push(format!("disconnected: {why}"));
+            self.phase = Phase::Disconnected { why };
+        }
     }
 
     /// Log lines produced since the last call (joins, refusals, unsupported capabilities).

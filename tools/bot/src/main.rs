@@ -1,11 +1,11 @@
 //! `vicemp-bot`: simulated clients for load and soak tests. It runs the real client session
-//! (`vicemp-client-core`) over UDP against the **mock** game, so it proves the server and
-//! protocol, never the game integration.
+//! over the real secure channel (`vicemp-client-core`'s `SecureSession`) over UDP against the
+//! **mock** game, so it proves the server and protocol, never the game integration.
 //!
 //! ```text
 //! vicemp-bot --server 127.0.0.1:7788 [--name bot] [--count 1] [--password PW]
 //!            [--build b99f876b74d4a77f] [--radius 20] [--speed 5] [--seconds 0]
-//!            [--chat SECS] [--fight SECS] [--churn SECS] [--quiet]
+//!            [--chat SECS] [--fight SECS] [--churn SECS] [--quiet] [--server-key HEX]
 //! ```
 //! - `--count N` runs N bots in one process (names `bot1..botN`); `--seconds 0` runs until
 //!   stopped (Ctrl+C sends every bot's Bye first).
@@ -17,13 +17,16 @@
 //!
 //! At the end it prints a summary. The exit code is 0 when every bot that ever started joined,
 //! 1 otherwise (e.g. all refused), so a script can use it as a smoke test.
+//!
+//! `--server-key` pins the server's public key (the `server key` line of its startup log); without
+//! it a bot takes any key and prints the one it saw. Bots remember nothing.
 
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use vicemp_client_core::{ClientConfig, ClientSession, Phase};
+use vicemp_client_core::{ClientConfig, Phase, SecureSession};
 use vicemp_game_api_mock::{MockGame, Path};
 
 struct Args {
@@ -39,6 +42,7 @@ struct Args {
     fight: f64,
     churn: f64,
     quiet: bool,
+    server_key: Option<[u8; 32]>,
 }
 
 fn parse() -> Result<Args, String> {
@@ -55,6 +59,7 @@ fn parse() -> Result<Args, String> {
         fight: 0.0,
         churn: 0.0,
         quiet: false,
+        server_key: None,
     };
     let secs = |k: &str, v: String| -> Result<f64, String> {
         v.parse::<f64>().ok().filter(|s| s.is_finite() && *s >= 0.0).ok_or(format!("{k}: seconds, 0 or more"))
@@ -75,6 +80,7 @@ fn parse() -> Result<Args, String> {
             "--fight" => a.fight = secs(&k, v()?)?,
             "--churn" => a.churn = secs(&k, v()?)?,
             "--quiet" => a.quiet = true,
+            "--server-key" => a.server_key = Some(vicemp_secure::parse_key_hex(&v()?).ok_or("--server-key: 64 hex digits")?),
             "--help" | "-h" => {
                 println!("see the comment at the top of tools/bot/src/main.rs");
                 std::process::exit(0);
@@ -90,7 +96,7 @@ fn parse() -> Result<Args, String> {
 
 struct Bot {
     socket: UdpSocket,
-    session: ClientSession,
+    session: SecureSession,
     game: MockGame,
     name: String,
     last_report: Instant,
@@ -125,7 +131,7 @@ fn new_bot(args: &Args, index: usize, name: String, now_s: f64) -> Bot {
     let stagger = (index as f64 * 0.37) % 1.0;
     Bot {
         socket,
-        session: ClientSession::new(cfg),
+        session: SecureSession::new(cfg, args.server_key),
         game: MockGame::new(path),
         name,
         last_report: Instant::now(),
@@ -136,7 +142,7 @@ fn new_bot(args: &Args, index: usize, name: String, now_s: f64) -> Bot {
     }
 }
 
-fn say_bye(b: &Bot, to: SocketAddr, t: &mut Totals) {
+fn say_bye(b: &mut Bot, to: SocketAddr, t: &mut Totals) {
     if let Some(bye) = b.session.bye() {
         let _ = b.socket.send_to(&bye, to);
     }
@@ -182,7 +188,7 @@ fn main() {
             next_churn_s += args.churn;
             let i = churn_turn % bots.len();
             churn_turn += 1;
-            say_bye(&bots[i], args.server, &mut totals);
+            say_bye(&mut bots[i], args.server, &mut totals);
             if !args.quiet {
                 println!("[{}] churn: leaving and joining again", bots[i].name);
             }
@@ -256,7 +262,7 @@ fn main() {
             _ => None,
         })
         .collect();
-    for b in &bots {
+    for b in &mut bots {
         say_bye(b, args.server, &mut totals);
     }
     println!(

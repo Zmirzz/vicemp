@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 vicemp-protocol.workspace = true
 vicemp-client-core.workspace = true
+vicemp-secure.workspace = true
 vicemp-game-api-mock.workspace = true
 ctrlc.workspace = true
 

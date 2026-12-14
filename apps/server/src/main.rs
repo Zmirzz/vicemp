@@ -4,6 +4,9 @@
 //! Needs no game files, GPU or display. One UDP socket, one thread for the simulation and scripts,
 //! one reading console commands. Logs go to stderr (`RUST_LOG=debug` for more) and, with
 //! `[server] log_file`, are appended to that file too.
+//!
+//! Every datagram goes through the secure channel ([`ServerEndpoint`]) before and after the
+//! plaintext server core; the channel's key is read from (or made in) `[server] key`.
 
 use std::io::BufRead;
 use std::net::UdpSocket;
@@ -14,6 +17,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use vicemp_scripting::{Limits, ScriptHost, ServerInfo};
+use vicemp_secure::{ServerEndpoint, ServerKey, key_hex};
 use vicemp_server::{Ban, Config, Server, TickStats};
 
 const METRICS_EVERY: Duration = Duration::from_secs(30);
@@ -252,6 +256,37 @@ impl TickTimes {
     }
 }
 
+/// Reads the server's secret key, or makes one and writes it when the file does not exist yet.
+/// A file that exists but does not read is an error: a silently new key would make every client
+/// that remembered the old one refuse to join.
+fn load_or_create_key(path: &Path) -> Result<ServerKey, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => ServerKey::from_file_text(&text).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let key = ServerKey::generate()?;
+            write_new_secret(path, &key.to_file_text()).map_err(|e| format!("{}: {e}", path.display()))?;
+            tracing::info!(path = %path.display(), "server key made (keep this file secret and back it up)");
+            Ok(key)
+        }
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Creates `path` (never replacing a file) readable only by its owner where the OS has modes.
+fn write_new_secret(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
+}
+
 /// Reads console lines on their own thread. End of input (a service, or stdin from /dev/null)
 /// leaves the server running.
 fn console() -> Result<Receiver<String>, String> {
@@ -299,6 +334,12 @@ fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
         "vicemp-server {} running",
         env!("CARGO_PKG_VERSION")
     );
+    let key = load_or_create_key(&base.join(&cfg.server.key))?;
+    tracing::info!(
+        key = key_hex(&key.public()),
+        "server key (players can pin it: vodka-test.cmd -ServerKey, vicemp-bot --server-key)"
+    );
+    let mut secure = ServerEndpoint::new(key, cfg.secure_limits());
     let mut server = Server::new(cfg.clone())?;
     let bans_path = base.join(&cfg.server.bans);
     // A ban file that does not read is an error: starting without it would let banned players in.
@@ -333,7 +374,7 @@ fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
                 line => {
                     tracing::info!(target: "console", "> {line}");
                     let (out, say) = server.console(line, now_us());
-                    send_all(&socket, out);
+                    send_all(&socket, secure.seal(out));
                     for l in say {
                         println!("{l}");
                     }
@@ -343,7 +384,11 @@ fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
         let wait = next_tick.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
         socket.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
         match socket.recv_from(&mut buf) {
-            Ok((n, from)) => send_all(&socket, server.handle(from, &buf[..n], now_us())),
+            Ok((n, from)) => {
+                let now = now_us();
+                let out = secure.receive(from, &buf[..n], now, |plain| server.handle(from, plain, now));
+                send_all(&socket, out);
+            }
             // Interrupted: a signal (Ctrl+C, SIGTERM) arrived during the wait on Linux; the stop
             // flag is checked at the top of the loop.
             Err(e)
@@ -361,10 +406,12 @@ fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
                 tracing::warn!("server tick fell behind; skipping ahead");
                 next_tick = Instant::now() + tick;
             }
+            let now = now_us();
             let started = Instant::now();
-            let out = server.tick(now_us());
+            let out = server.tick(now);
             tick_times.add(started.elapsed());
-            send_all(&socket, out);
+            send_all(&socket, secure.seal(out));
+            secure.expire(now);
         }
         if server.take_bans_changed() {
             save_bans(&bans_path, server.bans());
@@ -377,6 +424,8 @@ fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
             let ticks = tick_times.take();
             let rates = server.end_metrics_window(now_us(), ticks);
             let m = server.metrics;
+            let sm = secure.metrics;
+            let (sessions, handshaking) = secure.session_counts();
             tracing::info!(
                 players = server.player_count(),
                 packets_in_per_s = rates.packets_in.round() as u64,
@@ -398,12 +447,18 @@ fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
                 deaths = m.deaths,
                 chat = m.chat_lines,
                 queries = m.queries,
+                sessions,
+                handshaking,
+                handshakes = sm.handshakes,
+                handshakes_limited = sm.handshakes_limited,
+                sealed_rejected = sm.rejected,
+                replayed = sm.replayed,
                 "metrics"
             );
         }
     }
     tracing::info!("shutting down");
-    send_all(&socket, server.shutdown());
+    send_all(&socket, secure.seal(server.shutdown()));
     if server.take_bans_changed() {
         save_bans(&bans_path, server.bans());
     }

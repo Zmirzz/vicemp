@@ -39,6 +39,9 @@ From **ScriptHook VI** (GPL-3.0-or-later), commit `013488cf5df54dd37fa4eea86fb6b
 |-----------|---------|--------|-----|
 | ScriptHook VI core (`ScriptHookVI.dll`, `shvi_crash.exe`) | GPL-3.0-or-later | [modpapi/scripthook-vi](https://github.com/modpapi/scripthook-vi) @ `013488cf5df54dd37fa4eea86fb6bb32750ad223` | `scripts/build-scripthook.ps1`; sample plugins and script runtimes not built into the bundle |
 | mlua (`crates/scripting`) | MIT | crates.io `mlua` 0.11 | Rust bindings to Luau; a normal dependency, unmodified |
+| snow (`crates/secure`) | Apache-2.0 OR MIT | crates.io `snow` 0.10 | The Noise Protocol Framework (`Noise_NX_25519_ChaChaPoly_BLAKE2s`); a normal dependency, unmodified, built with only its ChaCha20-Poly1305, BLAKE2, Curve25519 and getrandom backends (RustCrypto `chacha20poly1305`, `blake2`, dalek `curve25519-dalek`) |
+| curve25519-dalek (`crates/secure`) | BSD-3-Clause | crates.io `curve25519-dalek` 4 | Derives a server's public key from its key file, as snow does; unmodified |
+| getrandom (`crates/secure`) | MIT OR Apache-2.0 | crates.io `getrandom` 0.3 | OS randomness for server keys, session indices and handshake tokens; unmodified |
 | Luau (built by mlua) | MIT | `luau-src`, through mlua | The scripting language and VM, compiled from source by mlua's build; unmodified |
 | serde_json (`crates/scripting`) | MIT OR Apache-2.0 | crates.io `serde_json` 1 | `vicemp.json` for scripts; a normal dependency, unmodified (it brings `itoa`, MIT OR Apache-2.0; `memchr`, Unlicense OR MIT; `zmij`, MIT) |
 | ScriptHook VI NativeDB (`shvi\natives\1794606036.json`) | CC BY 4.0 | same commit, `nativedb/` | Attribution: "GTA VI NativeDB from ScriptHook VI". **Modified by ViceMP**: the default table plus twelve unchanged entries (`DOES_ENTITY_EXIST`, `SET_ENTITY_AS_MISSION_ENTITY`, `DELETE_PED`, `GET_ENTITY_HEADING`, `SET_ENTITY_HEADING`, `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`, and the getters `IS_PED_SHOOTING`, `IS_PED_IN_MELEE_COMBAT`, `IS_PED_RUNNING`, `IS_PED_SPRINTING`, `IS_PED_JUMPING`, `IS_PED_RELOADING`) copied from `nativedb/db/1794606036/native_table_full.json` of the same commit by `scripts/build-scripthook.ps1`, as CC BY 4.0 requires noting; `shvi\SOURCE.txt` says so too. The native names are strings from the game; the licence grants nothing over them |
@@ -64,6 +67,8 @@ These are recorded in `crates/game-api/src/builds.rs` and `RESEARCH.md`.
 open.mp `2b4a69dd`, mtasa-blue `c68c079a`, FiveM `38533233` (whose licence forbids reuse),
 4PlayersCoop `2c2bd785`, larpcity/larp `302350cd`, AmericasM `b48d94df` (AGPL-3.0: read for
 facts only, cited in RESEARCH.md §11; none of its code, patterns or offsets are used).
+The replay window in `crates/secure/src/replay.rs` follows the algorithm of RFC 6479 ("IPsec
+Anti-Replay Algorithm without Bit Shifting"); the code is ViceMP's own.
 
 ## Rules for adding upstream code
 

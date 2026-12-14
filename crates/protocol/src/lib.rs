@@ -1,4 +1,4 @@
-//! ViceMP wire protocol, version 3. Specification: `docs/protocol/wire.md`.
+//! ViceMP wire protocol, version 4. Specification: `docs/protocol/wire.md`.
 //!
 //! Every function here is pure: encode to bytes, decode from bytes. Decoding treats every byte
 //! as untrusted and returns an [`Error`] for anything malformed, out of range or unknown; it never
@@ -7,6 +7,7 @@
 pub mod codec;
 pub mod event;
 pub mod packet;
+pub mod secure;
 pub mod snapshot;
 pub mod types;
 
@@ -23,15 +24,19 @@ pub use types::{EntityKind, MAX_COORD, MAX_SPEED, NetId, Owner, PlayerId, Transf
 /// `'VMP1'` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"VMP1");
 /// Bumped on any change older peers cannot read. Client and server refuse another version.
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 /// Largest datagram, bytes. Below common path MTUs once IP/UDP headers are added.
-pub const MAX_PACKET: usize = 1200;
+pub const MAX_DATAGRAM: usize = 1200;
+/// Largest packet (header, reliable part and message), bytes: what still fits in one datagram
+/// once the secure channel has sealed it ([`secure::SEAL_OVERHEAD`]).
+pub const MAX_PACKET: usize = MAX_DATAGRAM - secure::SEAL_OVERHEAD;
 pub const MAX_NAME: usize = 32;
 pub const MAX_REFUSE_TEXT: usize = 200;
 
 /// `SHA-256(password ‖ salt)`: the proof a client sends for a password-protected server. The
 /// server never sends the password and each Challenge salt is fresh, so a captured proof cannot be
-/// replayed for a later join. It is not a substitute for transport encryption (see SECURITY.md).
+/// replayed for a later join. It travels inside the secure channel, so only the server sees it;
+/// the server can still try passwords against it offline (see SECURITY.md).
 pub fn password_proof(password: &str, salt: &[u8; 16]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();

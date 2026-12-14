@@ -16,6 +16,10 @@
 #   scripts\vodka-test.cmd -Server 127.0.0.1:7788 [-Name alice]   experiment: once a save is loaded,
 #                                      join that ViceMP server, send the player's position and show
 #                                      other players as peds (VICEMP_EXPERIMENT=session, VICEMP_SERVER)
+#   ... -Server host:port -ServerKey <64 hex digits>   pin the server's key (the "server key" line
+#                                      of its log; VICEMP_SERVER_KEY). Without it the first join
+#                                      trusts the server's key and remembers it in
+#                                      portable\known_servers.txt; later joins refuse another key
 #
 # ScriptHook VI (built by scripts\build-scripthook.cmd) is copied into portable\mods, and the
 # plugin goes in as its plugin, portable\mods\shvi\plugins\vicemp.asi (ARCHITECTURE.md D10).
@@ -35,7 +39,7 @@
 #                        it would use a bindings.ini beside vodka.exe
 # Not applied: the MFG unlocker (the launcher writes a file beside vodka.exe for it).
 [CmdletBinding()]
-param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name)
+param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name, [string]$ServerKey)
 
 $ErrorActionPreference = 'Stop'
 function Fail([string]$msg) { Write-Host "vodka-test: $msg" -ForegroundColor Red; exit 1 }
@@ -132,6 +136,12 @@ if ($ReadPlayer) { $experiments += 'read-player' }
 if ($SpawnPed) { $experiments += 'spawn-ped' }
 if ($Server) { $experiments += 'session'; $envs.VICEMP_SERVER = $Server }
 if ($Name) { $envs.VICEMP_NAME = $Name }
+if ($ServerKey) {
+    if ($ServerKey -notmatch '^[0-9a-fA-F]{64}$') { Fail "-ServerKey must be 64 hex digits (the server's 'server key' log line)" }
+    $envs.VICEMP_SERVER_KEY = $ServerKey
+}
+# The plugin remembers server keys only here (portable\known_servers.txt), never elsewhere.
+$envs.VICEMP_PORTABLE = $Portable
 if ($experiments) { $envs.VICEMP_EXPERIMENT = $experiments -join ',' }
 $theme = if ($cfg -and $cfg.theme) { $cfg.theme } else { $null }
 $themeParts = @(Opt $theme 'preset' 'zinc')
@@ -214,7 +224,7 @@ Write-Host "Command:    vodka.exe $($argv -join ' ')"
 foreach ($k in $envs.Keys) { Write-Host ("  {0}={1}" -f $k, $envs[$k]) }
 if ($DryRun) { Write-Host 'Dry run: nothing started, nothing written.'; exit 0 }
 
-foreach ($k in $managed + 'VICEMP_PROBE', 'VICEMP_EXPERIMENT', 'VICEMP_SERVER', 'VICEMP_NAME') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+foreach ($k in $managed + 'VICEMP_PROBE', 'VICEMP_EXPERIMENT', 'VICEMP_SERVER', 'VICEMP_NAME', 'VICEMP_SERVER_KEY', 'VICEMP_PORTABLE') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
 foreach ($k in $envs.Keys) { Set-Item -LiteralPath "Env:$k" -Value $envs[$k] }
 $pluginLog = if ($NoScriptHook) { Join-Path $mods 'vicemp.log' } else { Join-Path $mods 'shvi\plugins\vicemp.log' }
 Write-Host "Starting. The plugin log is $pluginLog$(if (-not $NoScriptHook) { "; ScriptHook VI's is $(Join-Path $mods 'shvi\shvi.log')" })"

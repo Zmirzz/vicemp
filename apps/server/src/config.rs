@@ -108,6 +108,9 @@ pub struct ServerSection {
     /// A file the log is appended to besides stderr, relative to the config file; empty: stderr
     /// only.
     pub log_file: String,
+    /// The server's secret key for the secure channel, relative to the config file. Made on the
+    /// first start; clients pin or remember its public half.
+    pub key: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -125,6 +128,8 @@ pub struct NetworkSection {
     pub max_packets_per_second: u32,
     /// Hello packets accepted per second from all unknown addresses together.
     pub max_hellos_per_second: u32,
+    /// Secure-channel handshakes answered per second from everyone together.
+    pub max_handshakes_per_second: u32,
     /// Outgoing snapshot bytes per client per second; nearest entities go first.
     pub max_send_bytes_per_second: u32,
     /// Entities within this distance of a player's character are replicated to it, metres.
@@ -205,6 +210,7 @@ impl Default for ServerSection {
             allowlist: String::new(),
             motd: String::new(),
             log_file: String::new(),
+            key: "server.key".into(),
         }
     }
 }
@@ -221,6 +227,7 @@ impl Default for NetworkSection {
             timeout_ms: 10_000,
             max_packets_per_second: 120,
             max_hellos_per_second: 50,
+            max_handshakes_per_second: 50,
             max_send_bytes_per_second: 64 * 1024,
             interest_radius: 300.0,
             max_visible_entities: 128,
@@ -272,7 +279,10 @@ impl Config {
         if self.network.pings_every_ms != 0 && self.network.pings_every_ms < 500 {
             return Err("network.pings_every_ms must be 0 (never) or at least 500".into());
         }
-        if self.network.max_packets_per_second == 0 || self.network.max_hellos_per_second == 0 {
+        if self.network.max_packets_per_second == 0
+            || self.network.max_hellos_per_second == 0
+            || self.network.max_handshakes_per_second == 0
+        {
             return Err("network packet limits must be positive".into());
         }
         if self.network.max_send_bytes_per_second < vicemp_protocol::MAX_PACKET as u32 {
@@ -312,6 +322,9 @@ impl Config {
         if self.motd_lines().count() > MAX_MOTD_LINES {
             return Err(format!("server.motd: at most {MAX_MOTD_LINES} lines"));
         }
+        if self.server.key.trim().is_empty() {
+            return Err("server.key must name the key file".into());
+        }
         self.start_minutes()?;
         self.weather()?;
         Ok(())
@@ -336,6 +349,19 @@ impl Config {
             return Err(bad());
         }
         Ok(h * 60 + m)
+    }
+
+    /// Bounds for the secure channel's handshake and session state (`vicemp_secure::Limits`).
+    pub fn secure_limits(&self) -> vicemp_secure::Limits {
+        let timeout_us = self.network.timeout_ms * 1000;
+        vicemp_secure::Limits {
+            handshakes_per_second: self.network.max_handshakes_per_second,
+            // Every player, plus as many again joining or being refused at once.
+            max_sessions: usize::from(self.server.max_players) * 2 + 32,
+            max_unconfirmed: 256,
+            idle_timeout_us: timeout_us,
+            unconfirmed_timeout_us: 5_000_000,
+        }
     }
 
     pub fn required_build(&self) -> Option<[u8; 8]> {
@@ -450,6 +476,8 @@ mod tests {
         assert_eq!(cfg.server.tick_rate, 20);
         assert_eq!(cfg.network, NetworkSection::default());
         assert_eq!(cfg.start_minutes().unwrap(), 12 * 60);
+        assert_eq!(cfg.server.key, "server.key");
+        assert_eq!(cfg.network.max_handshakes_per_second, 50);
     }
 
     #[test]
@@ -468,6 +496,8 @@ mod tests {
         assert!(Config::parse("[network]\npings_every_ms = 100").is_err());
         assert_eq!(Config::parse("[network]\npings_every_ms = 0").unwrap().network.pings_every_ms, 0);
         assert!(Config::parse("[game]\nrequired_build = \"\"").unwrap().required_build().is_none());
+        assert!(Config::parse("[network]\nmax_handshakes_per_second = 0").is_err());
+        assert!(Config::parse("[server]\nkey = \" \"").is_err());
     }
 
     #[test]

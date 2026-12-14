@@ -1,4 +1,4 @@
-# ViceMP wire protocol, version 3
+# ViceMP wire protocol, version 4
 
 Status: **draft, unstable**. The protocol changes freely until the first tagged release; after that
 any incompatible change bumps `PROTOCOL_VERSION`. Source of truth: `crates/protocol`. If this
@@ -10,8 +10,12 @@ ReVIvedMP `crates/revived-proto` (GPL-3.0-or-later) at commit
 
 ## Transport
 
-- UDP, one message per datagram, at most **1200 bytes** (`MAX_PACKET`) so packets fit the
-  common path MTU without IP fragmentation.
+- UDP, one message per datagram, at most **1200 bytes** (`MAX_DATAGRAM`) so datagrams fit the
+  common path MTU without IP fragmentation. A packet (the header and body below) is at most
+  **1164 bytes** (`MAX_PACKET`), so it still fits once sealed (36 bytes, `SEAL_OVERHEAD`).
+- **Every packet travels sealed** in the secure channel (kinds 13-15, "Secure channel" below),
+  except three frozen plaintext frames: Query (11), Info (12) and the cross-version Refuse (4).
+  The packet layouts below are what a sealed datagram carries once opened.
 - All integers little-endian. Floats IEEE-754; **non-finite floats are rejected** on decode.
 - `var`: LEB128 unsigned varint (7 bits a byte, low first, high bit = more), 1 to 5 bytes, at
   most `u32::MAX`, shortest form only (a redundant zero last byte is rejected). `svar`: a signed
@@ -63,6 +67,9 @@ a fatal condition (`QueueFull`) and the server disconnects that player.
 | 10   | Bye         | any | `u8 reason` (leave reasons below)                                                      |
 | 11   | Query       | any→s | `u32 token`, then zero bytes so the datagram is exactly 512 bytes (`QUERY_LEN`)      |
 | 12   | Info        | s→any | `u32 token`, `u16×3 version`, `u8 password (0/1)`, `u16 players`, `u16 max_players`, `[u8;8] required_build` (zero: any), `str name (≤64)`, `u8 n`, `n × str player (≤32)` |
+| 13   | HandshakeInit  | c→s | secure channel; own layout, below                                                   |
+| 14   | HandshakeReply | s→c | secure channel; own layout, below                                                   |
+| 15   | Sealed      | any | secure channel: one encrypted packet of kinds 1-10; own layout, below                    |
 
 ### Transform (54 bytes)
 
@@ -133,7 +140,7 @@ of such a packet was resolved, each delta's baseline is in the client's history.
 baseline is missing anyway is dropped (and counted); the rest of the datagram still applies.
 Server and client start empty on every Welcome.
 
-Before compression (draft protocol 3 until this change) an entry was `u32 net_id`, `u16 age_ms`
+Before compression (protocol 3) an entry was `u32 net_id`, `u16 age_ms`
 and a 54-byte Transform: 60 bytes. In the simulated run of `tests/integration/tests/snapshot.rs`
 (20 players running circles at 6 m/s, each seeing 19, 20 Hz, no loss) an entry averages
 15.9 bytes and snapshot datagrams are 3.3× smaller. These are simulated-network numbers only.
@@ -231,16 +238,92 @@ forgets a player's ping when it leaves.
 - `model`: opaque to the network layer; only a game adapter can interpret it.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
-Version history: 3 added events 12–16 (server teleport and health, chat, player pings), refuse
-reasons 8–11, the Query and Info messages (kinds 11–12), Ping/Pong from the server, and compressed
-Snapshot entries (kind 6: quantised states and deltas from acknowledged baselines); 2 added events 8–11
+Version history: 4 added compressed Snapshot entries, player pings (event 16), Ping/Pong from
+the server, refuse reasons 10?11 and mandatory encryption (1164-byte inner packet cap).
+Version 3 added events 12?15 (server teleport and health, chat), refuse reasons 8?9 and the
+Query and Info messages (kinds 11?12). Version 2 added events 8?11
 (health and damage) and the action flags; 1 was the first. This file was `wire-v2.md` before
 version 3.
+
+## Secure channel
+
+Every packet between a client and a server is encrypted and authenticated with keys from a
+**`Noise_NX_25519_ChaChaPoly_BLAKE2s`** handshake (the [Noise Protocol Framework], revision 34;
+implemented with the `snow` crate in `crates/secure`). Frame layouts: `crates/protocol/src/secure.rs`.
+
+[Noise Protocol Framework]: https://noiseprotocol.org/noise.html
+
+**Why NX.** The server has a long-lived static X25519 key (`[server] key`, made on first start);
+clients have none, because ViceMP has no accounts. In NX the server sends its static key,
+encrypted, in the second and last handshake message, so the channel takes one round trip and
+the client checks the key before it sends anything else. NK and IK need the server's key before
+the first message, which a client trusting on first use does not have; XX adds a third message
+to authenticate a client key nobody would check.
+
+**Server identity.** A client accepts a server only if the static key it proved matches the key
+the client expects: one the player pinned, or one it remembered from an earlier join (trust on
+first use). With neither, it takes the key and its caller may remember it. A mismatch ends the
+attempt before any packet is sent. The bot may run without a pin.
+
+Every frame starts with the usual `magic u32`, `protocol u16`, `kind u8` and `flags u8` (always
+0), so `peek_protocol` reads its version and a server on another version answers with the frozen
+Refuse below. Integers little-endian as everywhere.
+
+| Kind | Frame | Size | Layout after the 8-byte prefix |
+|-----:|-------|-----:|--------------------------------|
+| 13 | HandshakeInit (c→s) | exactly 128 | `u32 token`, Noise message 1 (32: the client's ephemeral key), zero padding |
+| 14 | HandshakeReply (s→c) | exactly 112 | `u32 token` (echoed), `u32 index (≠0)`, Noise message 2 (96: server ephemeral, encrypted server static, empty payload's tag) |
+| 15 | Sealed (both ways) | 36 + packet | `u32 index`, `u64 nonce (≠ u64::MAX)`, ChaCha20-Poly1305 ciphertext of one packet + 16-byte tag |
+
+- **Prologue.** Both sides mix `"ViceMP" ‖ u16 protocol ‖ u32 token` into the handshake, so a
+  handshake for another version or another attempt yields no keys.
+- **Token.** Random per attempt, chosen by the client; a reply with another token is ignored
+  without touching the handshake state, so an off-path attacker must guess 32 bits to even try a
+  forged reply. A reply that fails to decrypt leaves the client's handshake as it was.
+- **Index.** Random, non-zero, chosen by the server; it names the session in every Sealed frame
+  both ways. A Sealed frame for an unknown index, or from an address other than the one that made
+  the session, is dropped: a session is bound to its client's address.
+- **Nonces and replay.** Each side counts the datagrams it seals from 0 and sends the counter as
+  `nonce`; it is the AEAD nonce, so every datagram is opened independently and loss or reordering
+  never desynchronises the keys. The receiver keeps a sliding replay window: it accepts a counter
+  less than 960 behind the newest one it accepted (a 1024-bit ring of 64-bit blocks, RFC 6479 style): a counter seen
+  before, or older than the window, is dropped. The window is checked before decrypting and
+  updated only after the tag verified, so forged datagrams never move it. Counters never repeat
+  within a session; `u64::MAX` is never sent.
+- **Integrity of the clear header.** The header is not part of the AEAD's associated data, but
+  every field is either checked exactly (magic, protocol, kind, flags) or selects the keys (index)
+  or is the nonce itself, so a changed byte makes the datagram fail to open.
+- **Resends.** The client resends the same HandshakeInit every 500 ms until a reply comes. The
+  server keeps the reply of an unconfirmed session and sends the same bytes again for a resend of
+  the same init, so both sides end up with one set of keys. The first Sealed frame from the client
+  that opens confirms the session; it then replaces any older session of that address (a client
+  that restarted on the same port).
+
+Server rules (`crates/secure/src/server.rs`; limits from `server.toml`):
+
+- Handshakes are answered at most `network.max_handshakes_per_second` a second from everyone
+  together; each costs two X25519 operations.
+- **No amplification**: a HandshakeInit is padded to 128 bytes and its reply is 112.
+- **Bounded state**: at most one unconfirmed handshake per address and 256 in all (the oldest is
+  forgotten), each forgotten after 5 s; a spoofed source never receives the reply, so it can never
+  confirm. Confirmed sessions are capped at `2 × max_players + 32` (a handshake from a new address
+  is not answered while full) and forgotten after `network.timeout_ms` of silence.
+- A plaintext packet of this protocol version (a Hello, a StateUpdate, a Bye, ...) is dropped.
+  A datagram of another version from an address without a session goes to the server core, which
+  answers with the frozen Refuse; Queries go to it as well, and the Info and that Refuse are sent
+  in the clear. Nothing else the core sends is ever sent unsealed.
+
+Client rules (`crates/secure/src/client.rs`): before the channel is up the client reads only
+HandshakeReply frames and the frozen Refuse with reason ProtocolMismatch from a server on another
+version; afterwards only Sealed frames for its index. Plaintext of any other kind is ignored.
 
 ## Join handshake
 
 ```
 client                                   server
+  HandshakeInit (128 bytes) ─────────────▶ rate limit, Noise NX responder
+  ◀───────────────────────── HandshakeReply (112 bytes): server key checked against the pin
+  then, every packet sealed:
   Hello(session 0, proof 0) ─────────────▶ checks, in order:
                                             1. protocol version   → Refuse ProtocolMismatch (frozen frame)
                                             2. client major.minor → Refuse ClientVersion
@@ -266,8 +349,8 @@ client                                   server
 - A Hello from an address that already has a session gets the same Welcome again (lost Welcome).
 - `game_build` is the first 8 bytes of the BLAKE3 of the **original** title executable; all
   zero means unknown. The server compares it to `game.required_build` (empty = accept any).
-- `password_proof = SHA-256(password ‖ salt)`. The password never travels, but see
-  `SECURITY.md` for what this does and does not protect.
+- `password_proof = SHA-256(password ‖ salt)`, sent sealed. The password never travels, and
+  only the server sees the proof; see `SECURITY.md` for what this does and does not protect.
 - Names (after trimming): 1–32 characters, each a letter or digit (Unicode `is_alphanumeric`),
   space, or one of `_ - . [ ]`; at most 32 bytes on the wire; unique ignoring ASCII case.
 
