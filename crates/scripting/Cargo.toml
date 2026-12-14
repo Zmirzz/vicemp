@@ -1,6 +1,6 @@
 [package]
 name = "vicemp-scripting"
-description = "ViceMP server scripting: sandboxed Luau resources with memory and time limits"
+description = "ViceMP sandboxed Luau scripting with memory and time limits"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

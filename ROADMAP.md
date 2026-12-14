@@ -108,7 +108,9 @@ Client scripts only sandboxed, never native.
       simulated players
 - [ ] Scoreboard in the game (hold Tab): names, ids and pings on the same draw list as the chat
       box; layout unit-tested, not run yet
-- [ ] Client scripts (sandboxed, never native)
+- [x] Opt-in client scripts from local portable source. Sandboxed Luau on a separate worker reads
+      bounded, read-only session snapshots. Tested without the game.
+- [ ] Verify the client script worker under Vodka during a portable session.
 
 ## Phase 4: hardening
 

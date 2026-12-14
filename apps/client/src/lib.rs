@@ -20,6 +20,8 @@
 //! thread.
 
 pub mod chat;
+#[cfg(any(windows, test))]
+mod client_script;
 pub mod known_servers;
 pub mod log;
 pub mod probe;
@@ -272,9 +274,30 @@ fn start_session_link<'s>(log: &'s log::Log, s: &'s std::thread::Scope<'s, '_>, 
         .unwrap_or([0; 8]);
     let (to_net, outbound) = std::sync::mpsc::channel();
     let (inbound, from_net) = std::sync::mpsc::channel();
-    let link = session::Link { to_net, from_net: std::sync::Mutex::new(from_net), cfg, server: addr, server_key };
+    #[cfg(windows)]
+    let (script_samples, script_worker) = if std::env::var("VICEMP_CLIENT_SCRIPTS").as_deref() == Ok("1") {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        (Some(sender), Some(receiver))
+    } else {
+        (None, None)
+    };
+    let link = session::Link {
+        to_net,
+        from_net: std::sync::Mutex::new(from_net),
+        #[cfg(windows)]
+        script_samples: std::sync::Mutex::new(script_samples),
+        cfg,
+        server: addr,
+        server_key,
+    };
     if session::LINK.set(link).is_err() {
         return;
+    }
+    #[cfg(windows)]
+    if let Some(worker) = script_worker {
+        let portable = std::env::var_os("VICEMP_PORTABLE").map(PathBuf::from);
+        let isolated = isolated.to_path_buf();
+        s.spawn(move || client_script::run(portable.as_deref(), &isolated, worker, &|l| log.line(l)));
     }
     log.line(&format!(
         "experiment session: on; server {addr}, name {name}; peds are {} moved at most every {} ms (details below)",
@@ -717,6 +740,9 @@ mod shvi_entry {
         }
         let peds = FiberPeds { fiber, model: model_key(spawn::MODEL_NAME), features, ui };
         let mut runner = Runner::new(link.cfg.clone(), link.server_key, peds);
+        if let Some(tx) = link.script_samples.try_lock().ok().and_then(|mut samples| samples.take()) {
+            runner.set_script_samples(tx);
+        }
         loop {
             if HOST.get().is_none_or(|h| h.is_blocked()) {
                 let _ = link.to_net.send(ToNet::Log("session: ScriptHook VI's online guard latched; leaving".into()));

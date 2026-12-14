@@ -11,10 +11,9 @@ Servers are run by anyone; clients connect to servers they may not trust; anyone
 internet can send datagrams to a server. So:
 
 1. **Every datagram and every client-reported value is untrusted.** Both sides.
-2. **A server must never be able to run code on a client.** Clients never load native binaries,
-   scripts or other code delivered by a server. When resources exist (Phase 3), client-side
-   scripts will run sandboxed with explicit permissions and resource limits, and native code will
-   never be downloadable.
+2. **A server must never be able to run code on a client.** Clients never load code delivered
+   by a server. The opt-in client script worker reads one local file from the portable folder.
+   The sandbox receives read-only session data and has no filesystem, network or game API.
 3. **No contact with official services.** ViceMP never talks to Rockstar or Xbox services, and
    Vodka keeps the title offline (RESEARCH.md §3.3).
 
