@@ -250,7 +250,8 @@ fn a_forged_reply_does_not_spoil_the_handshake() {
 
 #[test]
 fn a_new_handshake_from_the_same_address_replaces_the_session_only_once_confirmed() {
-    let mut ep = endpoint();
+    let limits = Limits { max_sessions: 1, ..Limits::default() };
+    let mut ep = ServerEndpoint::new(ServerKey::generate().unwrap(), limits);
     let mut old = connect(&mut ep, addr(1), None, 1);
     // Someone sends a handshake with this address as its source (spoofed, or the client restarted).
     let mut new = ClientChannel::new(None);

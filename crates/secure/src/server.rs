@@ -305,8 +305,8 @@ impl ServerEndpoint {
         (0..16).filter_map(|_| random_u32()).find(|i| !self.sessions.contains_key(i))
     }
 
-    /// Opens a Sealed datagram from `from`. The first one that opens confirms its session, which
-    /// then replaces any older session of that address.
+    /// Opens a Sealed datagram from `from`. The first one that opens confirms its session if
+    /// there is room, or replaces an older session of that address.
     fn open(&mut self, from: SocketAddr, bytes: &[u8], now_us: u64) -> Option<Vec<u8>> {
         let Ok((header, ct)) = SealedHeader::decode(bytes) else {
             self.metrics.malformed += 1;
@@ -330,6 +330,12 @@ impl ServerEndpoint {
             return None;
         };
         s.replay.mark(header.nonce);
+        // Capacity may have changed since we answered this handshake. Replacing a
+        // confirmed session at this address does not take another slot.
+        if !s.confirmed && self.confirmed.len() >= self.limits.max_sessions && !self.confirmed.contains_key(&from) {
+            self.metrics.handshakes_limited += 1;
+            return None;
+        }
         s.last_heard_us = now_us;
         if !s.confirmed {
             s.confirmed = true;
