@@ -245,7 +245,13 @@ fn run() -> Result<(), String> {
         socket.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
         match socket.recv_from(&mut buf) {
             Ok((n, from)) => send_all(&socket, server.handle(from, &buf[..n], now_us())),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            // Interrupted: a signal (Ctrl+C, SIGTERM) arrived during the wait on Linux; the stop
+            // flag is checked at the top of the loop.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+                ) => {}
             // Windows reports an ICMP port-unreachable from an earlier send as a recv error.
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => return Err(format!("recv: {e}")),
