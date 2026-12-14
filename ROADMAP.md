@@ -52,25 +52,12 @@ multiplayer without an isolated data folder.
    `cs_mandy` ped 2 m from the player with `ped_create` in a script fiber, watches it for 10 s,
    then deletes it on an owner tick (`SET_ENTITY_AS_MISSION_ENTITY`, `DELETE_PED`) and checks it
    is gone (`apps/client/src/spawn.rs`); the player saw the ped appear and disappear.
-   **Built, not run**: the session experiment (`vodka-test.cmd -Server host:port`,
-   `apps/client/src/session.rs`) runs `client-core`'s session in a ScriptHook VI fiber: it sends
-   the local position and shows other players as peds, moved with `SET_ENTITY_COORDS` (first flag
-   true) at most twice a second, the rate ScriptHook VI ran without a fault. Tested only against
-   the real server code with fake games; two copies on one PC (COMPATIBILITY.md §5) are the
-   planned first game run. The rest
-   of step 5 is planned in RESEARCH.md §10 (fibers and owner ticks for create and delete, the
-   recorded `SET_ENTITY_COORDS` hazards, no native-lock recovery under Vodka).
-   **Built, not run (2026-12-13)**: player combat and world sync in the same session. Protocol 2
-   adds health reports, hits and damage (`docs/protocol/wire.md`, events 8-11): a client
-   reports the hits its game sees on another player's ped, the server checks them
-   (`[combat]` in `server.toml`: pvp, range, damage cap, rate) and the victim's client applies
-   the damage to its own player; deaths show in every game and a dead ped is made again when its
-   player lives. Remote peds face where their player faces (`GET_ENTITY_HEADING` /
-   `SET_ENTITY_HEADING`), are kept from fleeing or fighting back on their own
-   (`SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`), and the server's time of day and weather (by name)
-   are applied. Health, clock and weather natives ran in game for ScriptHook VI's trainer; the
-   heading setter and the event blocker did not, so each is used only when bound and the run
-   must show whether they work. Tested with the real server and fake games only.
+   **Two real clients on one PC (2026-12-13)**: both joined the protocol 2 session and
+   saw the other move. The server forwarded six hits, and the receiving client's player died.
+   The test left facing accuracy, remote death rendering, respawns and the event blocker
+   unverified. Protocol 4 has since passed simulated-client and loopback tests. Its in-game
+   session and cross-machine multiplayer remain pending. See the verification record in
+   COMPATIBILITY.md §5 and the game integration notes in RESEARCH.md §10.
    **Built, not run (2026-12-13)**: protocol 3 lets the server move a player and set its health
    (events 12-13), from scripts (`vicemp.setPosition`, `vicemp.setHealth`) or the console
    (`tp`, `health`). The game side uses the player teleport and health write ScriptHook VI's

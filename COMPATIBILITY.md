@@ -63,7 +63,8 @@ Toolchain: stable Rust ≥ 1.85 (edition 2024).
 | 2026-12-14 | Encrypted channel over real UDP | debug `vicemp-server` on 127.0.0.1 with a password and no key file, then `vicemp-bot --server-key <logged key>`, a bot with a wrong `--server-key`, a bot with a wrong password; server restarted; a server pointed at a malformed key file | the server made and logged its key; the pinned bot joined and left (reason QUIT); the wrong-key bot refused the server before sending a Hello; the wrong password was refused inside the channel; the restarted server kept its key; the malformed key file stopped the server with an error. Bots only (mock game) |
 | 2026-12-14 | Combined protocol 4 milestone, real UDP on Windows | release server and bots with `scripts/smoke.sh` in Git Bash | all 11 joins succeeded, including 3 rejoins. The live query reported 8 players. Bots sent 50 chat lines and reported 83 damage events. Windows smoke skips SIGINT. Mock game only |
 | — | Plugin over the encrypted channel | Phase 4 | not done: the in-game rows above used protocol 2 in the clear; the plugin's new transport is compile-checked and tested over loopback against the real server only |
-| — | Two real game clients | Phase 2 | not done |
+| 2026-12-14 | Local client scripts, offline (commit `9c0bfc1`) | `cargo test --workspace` and Windows release client build. The mock-client session test delivered snapshots, and scripting tests covered sandbox isolation, read-only data, memory and time budgets, bounded logs and callback errors | 262 tests passed. No game run. |
+| — | Two real game clients on separate machines | Phase 2 | pending. The protocol 2 run above used two copies on one PC. |
 
 Simulated and mock-backed results show the network platform works. They are **not** evidence
 that anything works in the game.

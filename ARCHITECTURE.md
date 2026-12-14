@@ -2,7 +2,7 @@
 
 ViceMP is a general-purpose multiplayer platform: a dedicated server, a client plugin and a
 wire protocol. It is not a gamemode. Gameplay (roleplay, economy, missions, anything else)
-belongs to server resources, which do not exist yet (ROADMAP Phase 3).
+belongs to sandboxed server resources (ROADMAP Phase 3).
 
 Status markers used here: **[built]** exists and is tested; **[designed]** decided but not
 written; **[open]** not decided.
