@@ -166,8 +166,14 @@ pub struct CombatSection {
     pub max_range: f64,
     /// Most damage one hit may claim.
     pub max_damage_per_hit: u16,
-    /// Hits accepted per second from one player (a burst of this many is allowed).
+    /// Hit allowance refilled per second for each player.
     pub max_hits_per_second: u32,
+    /// Most hits a player can report in a burst. 0 uses max_hits_per_second.
+    pub hit_burst: u32,
+    /// How long an accepted hit can be credited for a subsequent death. 0 disables credit.
+    pub hit_credit_ms: u32,
+    /// Health points gained per second before a report is flagged. 0 disables the observation.
+    pub max_health_gain_per_second: u16,
 }
 
 /// Server scripts (Luau resources, `docs/scripting.md`).
@@ -194,7 +200,15 @@ impl Default for ResourcesSection {
 
 impl Default for CombatSection {
     fn default() -> Self {
-        Self { pvp: true, max_range: 300.0, max_damage_per_hit: 200, max_hits_per_second: 20 }
+        Self {
+            pvp: true,
+            max_range: 300.0,
+            max_damage_per_hit: 200,
+            max_hits_per_second: 20,
+            hit_burst: 0,
+            hit_credit_ms: 5000,
+            max_health_gain_per_second: 0,
+        }
     }
 }
 
@@ -293,6 +307,12 @@ impl Config {
         }
         if self.combat.max_damage_per_hit == 0 || self.combat.max_hits_per_second == 0 {
             return Err("combat.max_damage_per_hit and combat.max_hits_per_second must be positive".into());
+        }
+        if self.combat.hit_burst > self.combat.max_hits_per_second {
+            return Err("combat.hit_burst must be at most combat.max_hits_per_second".into());
+        }
+        if self.combat.max_health_gain_per_second > vicemp_protocol::MAX_HEALTH {
+            return Err("combat.max_health_gain_per_second must be at most the wire health limit".into());
         }
         if !(1..=4096).contains(&self.resources.memory_mb) || !(1..=10_000).contains(&self.resources.call_budget_ms) {
             return Err("resources.memory_mb must be 1..=4096 and resources.call_budget_ms 1..=10000".into());
@@ -478,6 +498,7 @@ mod tests {
         assert_eq!(cfg.start_minutes().unwrap(), 12 * 60);
         assert_eq!(cfg.server.key, "server.key");
         assert_eq!(cfg.network.max_handshakes_per_second, 50);
+        assert_eq!(cfg.combat, CombatSection::default());
     }
 
     #[test]
@@ -492,6 +513,8 @@ mod tests {
         assert!(Config::parse("[game]\nrequired_build = \"abc\"").is_err());
         assert!(Config::parse("[world]\ntime = \"25:00\"").is_err());
         assert!(Config::parse("[combat]\nmax_range = 0").is_err());
+        assert!(Config::parse("[combat]\nmax_hits_per_second = 2\nhit_burst = 3").is_err());
+        assert!(Config::parse("[combat]\nmax_health_gain_per_second = 10001").is_err());
         assert!(Config::parse("[world]\nweather = \"not a name\"").is_err());
         assert!(Config::parse("[network]\npings_every_ms = 100").is_err());
         assert_eq!(Config::parse("[network]\npings_every_ms = 0").unwrap().network.pings_every_ms, 0);

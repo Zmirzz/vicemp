@@ -71,6 +71,13 @@ pvp = true
 max_range = 300.0
 max_damage_per_hit = 200
 max_hits_per_second = 20
+# Allowance cap for grouped hits. 0 uses max_hits_per_second.
+hit_burst = 0
+# A recent accepted hit may be credited on death for this many milliseconds. 0 disables credit.
+hit_credit_ms = 5000
+# Unusually fast health gains are counted and logged at debug level. 0 disables this check.
+# The allowance holds one second's worth of health points. Reports are still accepted.
+max_health_gain_per_second = 0
 
 [resources]
 # Server scripts: one folder per resource under `dir` (relative to this file), each with a

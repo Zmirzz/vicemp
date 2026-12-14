@@ -215,7 +215,18 @@ The server turns a Hit from player A on character T into Damage to T's owner whe
 `combat.pvp` is on; T is a player character other than A's own, in A's view, in A's world and
 within `combat.max_range` metres of A's character; T's owner last reported health above 0 and
 A's character is not dead; `amount ≤ combat.max_damage_per_hit`; and A is within
-`combat.max_hits_per_second`. Rejected hits are counted and logged, never answered.
+`combat.max_hits_per_second`. The allowance refills on the server's receive clock and is
+capped by `combat.hit_burst` (0 uses the per-second limit). Grouped hits and hits against
+different targets spend the same attacker's allowance. Rejected hits are counted and logged
+without a wire reply.
+
+The server can credit the latest accepted hit when it receives a death report within
+`combat.hit_credit_ms`. Credit expires, clears when the attacker leaves, and is omitted for a
+death report matching a server health order. If `combat.max_health_gain_per_second` is enabled,
+gains between two live reports with the same maximum spend an allowance holding up to one
+second's worth. A report above the allowance is logged and accepted. A matching server health
+order is exempt once for up to five seconds after it was issued, including when the client
+clamps the requested health to its maximum.
 
 Teleport and SetHealth come only from the server's own decisions (a script or the operator at
 the console), never forwarded from a client. Teleport `pos` is in the same frame clients report

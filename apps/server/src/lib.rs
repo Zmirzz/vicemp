@@ -40,6 +40,8 @@ const TELEPORT_LANDING_M: f64 = 10.0;
 const RESPAWN_GRACE_US: u64 = 5_000_000;
 /// Movement warnings are logged at most this often per player; all are counted.
 const MOVE_LOG_EVERY_US: u64 = 5_000_000;
+/// A report matching a server health order can be exempt from observations for this long.
+const HEALTH_ORDER_GRACE_US: u64 = 5_000_000;
 /// Snapshot priority: an entity this far away gains half as much priority per tick as one at
 /// the player's feet (metres). See `send_snapshots`.
 const PRIORITY_HALF_AT_M: f64 = 50.0;
@@ -71,8 +73,12 @@ struct Player {
     vitals: Option<Vitals>,
     /// Hits it may still claim (`combat.max_hits_per_second`).
     hits: TokenBucket,
-    /// Who last dealt it accepted damage, for the death log.
-    last_hit_by: Option<PlayerId>,
+    /// Who last dealt it accepted damage and when the server received the hit.
+    last_hit: Option<(PlayerId, u64)>,
+    /// Health points this character can gain before the server flags it.
+    health_gains: TokenBucket,
+    /// The last server health order, with the time its exemption expires.
+    health_order: Option<(u16, u64)>,
     /// Metres its character may still move (`movement.max_speed`, a second's worth at most).
     moves: TokenBucket,
     /// Where the server last teleported it, until it lands there.
@@ -133,6 +139,9 @@ pub struct Metrics {
     pub leaves: u64,
     pub hits_forwarded: u64,
     pub hits_rejected: u64,
+    pub hits_rate_limited: u64,
+    /// Health reports above the configured gain allowance; still accepted.
+    pub rapid_health_gains: u64,
     pub deaths: u64,
     pub chat_lines: u64,
     pub queries: u64,
@@ -545,6 +554,10 @@ impl Server {
     }
 
     fn join(&mut self, id: PlayerId, name: String, addr: SocketAddr, entity: NetId, now_us: u64, out: &mut Out) {
+        let combat = &self.cfg.combat;
+        let hit_rate = combat.max_hits_per_second;
+        let hit_burst = if combat.hit_burst == 0 { hit_rate } else { combat.hit_burst };
+        let health_gain_rate = f64::from(combat.max_health_gain_per_second);
         let session = self.session_id();
         let net = &self.cfg.network;
         let mut p = Player {
@@ -562,8 +575,10 @@ impl Server {
             baselines: Baselines::new(),
             kick: false,
             vitals: None,
-            hits: TokenBucket::new(self.cfg.combat.max_hits_per_second as f64, self.cfg.combat.max_hits_per_second as f64),
-            last_hit_by: None,
+            hits: TokenBucket::new(f64::from(hit_rate), f64::from(hit_burst)),
+            last_hit: None,
+            health_gains: TokenBucket::new(health_gain_rate, health_gain_rate),
+            health_order: None,
             chat: TokenBucket::new(self.cfg.chat.lines_per_second, self.cfg.chat.burst as f64),
             moves: move_bucket(self.cfg.movement.max_speed),
             teleport_to: None,
@@ -707,11 +722,14 @@ impl Server {
                 Ok(victim) => {
                     self.metrics.hits_forwarded += 1;
                     let v = self.players.get_mut(&victim).expect("checked");
-                    v.last_hit_by = Some(from);
+                    v.last_hit = Some((from, now_us));
                     queue(v, &Event::Damage { by: from, amount });
                 }
                 Err(why) => {
                     self.metrics.hits_rejected += 1;
+                    if why == HitRefused::RateLimited {
+                        self.metrics.hits_rate_limited += 1;
+                    }
                     tracing::debug!(player = from.0, target = target.0, amount, ?why, "hit refused");
                 }
             },
@@ -958,6 +976,20 @@ impl Server {
     fn report_vitals(&mut self, from: PlayerId, vitals: Vitals, now_us: u64) {
         let Some(p) = self.players.get_mut(&from) else { return };
         let was_alive = p.vitals.is_none_or(|v| !v.dead());
+        let mut ordered = false;
+        if let Some((health, expires)) = p.health_order {
+            ordered = now_us < expires && vitals.health == health.min(vitals.max);
+            if ordered || now_us >= expires {
+                p.health_order = None;
+            }
+        }
+        if let Some(previous) = p.vitals.filter(|v| !ordered && p.health_gains.rate > 0.0 && !v.dead() && v.max == vitals.max) {
+            let gain = vitals.health.saturating_sub(previous.health);
+            if gain > 0 && !p.health_gains.take_up_to(now_us, f64::from(gain)) {
+                self.metrics.rapid_health_gains += 1;
+                tracing::debug!(player = from.0, previous = previous.health, health = vitals.health, "rapid health gain");
+            }
+        }
         if p.vitals.is_some_and(|v| v.dead()) && !vitals.dead() {
             p.respawn_until_us = now_us + RESPAWN_GRACE_US;
         }
@@ -965,7 +997,12 @@ impl Server {
         let entity = p.entity;
         if vitals.dead() && was_alive {
             self.metrics.deaths += 1;
-            let killer_id = p.last_hit_by.take();
+            let credit_us = u64::from(self.cfg.combat.hit_credit_ms) * 1000;
+            let killer_id = p
+                .last_hit
+                .take()
+                .filter(|&(_, hit_us)| !ordered && now_us.saturating_sub(hit_us) < credit_us)
+                .map(|(attacker, _)| attacker);
             let killer = killer_id.and_then(|k| self.players.get(&k)).map(|k| k.name.clone());
             let name = self.players[&from].name.clone();
             match killer {
@@ -990,7 +1027,7 @@ impl Server {
         if !c.pvp {
             return Err(HitRefused::PvpOff);
         }
-        let a = &self.players[&from];
+        let a = self.players.get(&from).ok_or(HitRefused::NotAPlayer)?;
         let t = self.registry.get(target).ok_or(HitRefused::NotInView)?;
         let Owner::Player(victim) = t.owner else { return Err(HitRefused::NotAPlayer) };
         if t.kind != EntityKind::Player {
@@ -1045,6 +1082,9 @@ impl Server {
         let changes = self.registry.player_left(id);
         self.apply_changes(&changes);
         for other in self.players.values_mut() {
+            if other.last_hit.is_some_and(|(attacker, _)| attacker == id) {
+                other.last_hit = None;
+            }
             queue(other, &Event::PlayerLeft { id, reason });
         }
         let _ = now_us;
@@ -1150,7 +1190,7 @@ impl Server {
                     Ok(()) => tracing::info!(target: "script", player = id, "moved to {:.1} {:.1} {:.1}", pos[0], pos[1], pos[2]),
                     Err(e) => tracing::warn!(target: "script", player = id, "setPosition: {e}"),
                 },
-                Action::SetHealth { id, health } => match self.set_health(PlayerId(id), health) {
+                Action::SetHealth { id, health } => match self.set_health(PlayerId(id), health, now_us) {
                     Ok(()) => tracing::info!(target: "script", player = id, "health set to {health}"),
                     Err(e) => tracing::warn!(target: "script", player = id, "setHealth: {e}"),
                 },
@@ -1236,11 +1276,12 @@ impl Server {
 
     /// Tells a player's client to set its character's health (0 kills; the client caps it at its
     /// character's maximum).
-    pub fn set_health(&mut self, id: PlayerId, health: u16) -> Result<(), String> {
+    pub fn set_health(&mut self, id: PlayerId, health: u16, now_us: u64) -> Result<(), String> {
         if health > MAX_HEALTH {
             return Err(format!("health {health} is above {MAX_HEALTH}"));
         }
         let p = self.players.get_mut(&id).ok_or_else(|| format!("no player {}", id.0))?;
+        p.health_order = Some((health, now_us.saturating_add(HEALTH_ORDER_GRACE_US)));
         queue(p, &Event::SetHealth { health });
         Ok(())
     }
@@ -1373,7 +1414,7 @@ impl Server {
             }
             ("health", [id, value]) => {
                 let done = match (id.parse::<u16>(), value.parse::<u16>()) {
-                    (Ok(id), Ok(h)) => self.set_health(PlayerId(id), h).map(|()| format!("setting {id}'s health to {h}")),
+                    (Ok(id), Ok(h)) => self.set_health(PlayerId(id), h, now_us).map(|()| format!("setting {id}'s health to {h}")),
                     _ => Err("health <id> <value>; 0 kills".to_string()),
                 };
                 say.push(done.unwrap_or_else(|e| e));

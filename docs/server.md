@@ -55,8 +55,19 @@ player names (`player_names = false`) or turns answers off.
 
 Logs go to stderr; `RUST_LOG=debug` shows more, `RUST_LOG=warn` less. Every 30 seconds the
 server logs a `metrics` line: players, entities, packets and KiB in and out, malformed and
-rate-limited packets, rejected updates, hits forwarded and rejected, deaths, chat lines,
-queries and moves faster than `[movement] max_speed`.
+rate-limited packets, rejected updates, hits forwarded and rejected, deaths, chat lines and
+queries. `hits_rate_limited` counts rejections from the attacker's rate or burst limit, and
+`rapid_health_gains` counts health reports past the configured allowance.
+
+## Combat timing
+
+`[combat] max_hits_per_second` controls how quickly each player's hit allowance refills.
+`hit_burst` caps the allowance for hits that arrive together. Its default of 0 uses the
+per-second limit. `hit_credit_ms` controls how long a hit may be credited on death and defaults
+to 5000 ms.
+
+Set `max_health_gain_per_second` to a positive number to count rapid gains and log them at
+`RUST_LOG=debug`. The server accepts the reported health even when it logs a gain.
 
 ## Load testing
 

@@ -444,6 +444,8 @@ fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
                 rejected_updates = m.rejected_updates,
                 hits = m.hits_forwarded,
                 hits_rejected = m.hits_rejected,
+                hits_rate_limited = m.hits_rate_limited,
+                rapid_health_gains = m.rapid_health_gains,
                 deaths = m.deaths,
                 chat = m.chat_lines,
                 queries = m.queries,

@@ -93,10 +93,13 @@ use (`save_isolation`, RESEARCH.md §3.4).
   faster than its real round trip except by guessing the server's exact microsecond timestamp.
 - **Queries reveal player names** to anyone who asks. Set `query.player_names = false` to keep
   them private, or `query.enabled = false` to answer nothing.
-- **Plausibility over time** is checked only for players' own characters' movement
-  (`[movement]`), by default only logged since the game's real speeds are not measured. A client
-  can report its character dead to move freely, and can move at up to `max_speed`. Other
-  entities it owns, and health over time, are checked per value only.
+- **Plausibility over time** uses the server's receipt clock. `[movement]` checks players' own
+  characters and logs by default. `[combat]` limits the rate and burst of hits per attacker,
+  even across targets, and stops crediting hits after a configurable window. Operators can
+  enable rapid health gain logging. Health reports remain client-authoritative. The gain
+  check skips initial reports, respawns, maximum-health changes and matching recent server
+  health orders. A client can report its character dead to move freely. Other owned entities
+  are checked per value.
 - **Name impersonation**: names are unique only ignoring ASCII case, and Unicode look-alikes are
   allowed.
 - **Bans are by name and address only.** There are no accounts: a banned player can come back

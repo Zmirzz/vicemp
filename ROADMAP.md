@@ -129,7 +129,8 @@ protocol; Ctrl+C handling; long-run soak tests.
       players, entities, worlds, traffic and tick times over the last metrics window), `help`,
       `restart <resource>`, an optional log file (`server.log_file`). Tested with the real server
       and simulated players; the log file and allowlist file are unit-tested, not run as a service
-- [ ] Other plausibility over time (health, hit timing)
+- [x] Combat timing (`[combat]`): a configurable per-attacker hit burst, expiring death
+      credit, and opt-in logging for rapid health gains. Thresholds have no in-game calibration.
 - [x] Delta compression: snapshot entries quantised (1 mm, 1/32 m/s, 32-bit "smallest three"
       rotation) and sent as deltas from the newest state the player acknowledged, full state
       when there is none (protocol 4, kind 6). In a simulated run of 20 moving players an entry

@@ -102,7 +102,7 @@ Everything is in the `vicemp` table. Player ids are numbers; positions are metre
 | `playerConnecting` | `name`, `address`              | Before a player joins. Return `false` or a reason (a string) to turn them away; they see the reason |
 | `playerJoin`       | `id`, `name`                   | After the player is in the player list |
 | `playerLeave`      | `id`, `reason`                 | `reason`: `"quit"`, `"timeout"`, `"kicked"`, `"replaced"` |
-| `playerDeath`      | `id`, `killer` (id or `nil`)   | `killer` is whoever last dealt accepted damage |
+| `playerDeath`      | `id`, `killer` (id or `nil`)   | `killer` is the latest accepted attacker within `combat.hit_credit_ms`, if still connected. Server-ordered deaths and deaths without an eligible hit have `killer = nil` |
 | `playerHit`        | `attacker`, `victim`, `amount` | After the server's own checks (`[combat]`). Return `false` to cancel it |
 | `playerChat`       | `id`, `text`                   | A chat line (not a `/command`). Return `false` to keep it from everyone |
 | `playerTooFast`    | `id`, `metres`, `seconds`      | The player's character moved faster than `movement.max_speed` allows (after `[movement]`'s own action) |
