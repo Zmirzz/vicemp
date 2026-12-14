@@ -862,7 +862,13 @@ impl Server {
     }
 
     /// Runs `host`'s resources from now on. `resource_dir` is where `start` finds resources by name.
-    pub fn set_scripts(&mut self, host: ScriptHost, resource_dir: Option<PathBuf>) {
+    /// Scripts read the server's name, player limit and tick rate (`vicemp.server()`) from here.
+    pub fn set_scripts(&mut self, mut host: ScriptHost, resource_dir: Option<PathBuf>) {
+        host.set_server_info(vicemp_scripting::ServerInfo {
+            name: self.cfg.server.name.clone(),
+            max_players: self.cfg.server.max_players,
+            tick_rate: self.cfg.server.tick_rate,
+        });
         self.scripts = Some(host);
         self.resource_dir = resource_dir;
         self.sync_script_view();

@@ -366,3 +366,266 @@ fn connecting_chat_and_player_commands() {
         ]
     );
 }
+
+#[test]
+fn exports_return_plain_copies_and_report_errors_as_nil_and_a_message() {
+    let mut h = host();
+    h.start(
+        "bank",
+        r#"
+        local balances = { Alice = 10 }
+        vicemp.export("balance", function(name) return balances[name], "coins" end)
+        vicemp.export("deposit", function(who, amount) balances[who.name] = (balances[who.name] or 0) + amount return balances[who.name] end)
+        vicemp.export("leak", function() return function() end end)
+        vicemp.export("cycle", function() local t = {} t.self = t return t end)
+        vicemp.export("fail", function() error("no such account") end)
+        vicemp.export("spin", function() while true do end end)
+        vicemp.export("me", function() return vicemp.resource() end)
+        "#,
+    )
+    .unwrap();
+    h.start(
+        "shop",
+        r#"
+        vicemp.command("go", function()
+            print(vicemp.call("bank", "balance", "Alice"))
+            local who = { name = "Bob" }
+            print(vicemp.call("bank", "deposit", who, 5), who.name)
+            print(vicemp.call("bank", "leak"))
+            print(vicemp.call("bank", "cycle"))
+            print(vicemp.call("bank", "fail"))
+            print(vicemp.call("bank", "nope"))
+            print(vicemp.call("nobody", "x"))
+            print(vicemp.call("bank", "deposit", { name = function() end }, 1))
+            print(vicemp.call("bank", "me"), vicemp.resource())
+        end)
+        vicemp.command("spin", function()
+            local ok, err = vicemp.call("bank", "spin")
+            print("after spin", ok, err ~= nil)
+        end)
+        "#,
+    )
+    .unwrap();
+    h.take_log();
+    assert!(h.command("go", &[]));
+    let log = h.take_log();
+    let shop: Vec<&String> = log.iter().filter(|l| l.starts_with("[shop]")).collect();
+    assert_eq!(shop[0], "[shop] 10 coins");
+    assert_eq!(shop[1], "[shop] 5 Bob");
+    assert!(shop[2].starts_with("[shop] nil bank.leak:") && shop[2].contains("plain data only"), "{shop:?}");
+    assert!(shop[3].starts_with("[shop] nil bank.cycle:") && shop[3].contains("holds itself"), "{shop:?}");
+    assert!(shop[4].starts_with("[shop] nil bank.fail:") && shop[4].contains("no such account"), "{shop:?}");
+    assert_eq!(shop[5], "[shop] nil resource \"bank\" has no export \"nope\"");
+    assert_eq!(shop[6], "[shop] nil no running resource \"nobody\"");
+    assert!(shop[7].starts_with("[shop] nil a function cannot be passed"), "{shop:?}");
+    assert_eq!(shop[8], "[shop] bank shop");
+    assert!(
+        log.iter().any(|l| l.starts_with("[bank] error in export fail (called by shop)")),
+        "the callee's error is logged under its own name: {log:?}"
+    );
+
+    // A callee that never returns is stopped by the time budget. Its budget ends with the caller's
+    // (the call that started the chain), so the caller is stopped too, and the server goes on.
+    assert!(h.command("spin", &[]));
+    let log = h.take_log();
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert!(log[0].starts_with("[bank] error in export spin (called by shop)") && log[0].contains("time budget"), "{log:?}");
+    assert!(log[1].starts_with("[shop] error in command spin") && log[1].contains("time budget"), "{log:?}");
+    assert!(h.command("go", &[]), "both still run");
+    assert_eq!(h.take_log().iter().filter(|l| l.starts_with("[shop]")).count(), 9);
+}
+
+#[test]
+fn export_calls_are_limited_in_depth_and_run_with_the_callees_permissions() {
+    let dir = temp_dir("exports");
+    resource(
+        &dir,
+        "admin",
+        "permissions = [\"admin\"]",
+        r#"vicemp.export("kick", function(id) vicemp.kick(id, "by export") return true end)
+           vicemp.export("down", function(n) if n == 0 then return 0 end local r, e = vicemp.call("admin", "down", n - 1) return r or e end)"#,
+    );
+    resource(
+        &dir,
+        "plain",
+        "",
+        r#"vicemp.command("k", function() print(vicemp.call("admin", "kick", 4)) print(pcall(vicemp.kick, 4)) end)"#,
+    );
+    let mut h = host();
+    h.load_dir(&dir, "admin").unwrap();
+    h.load_dir(&dir, "plain").unwrap();
+    h.command("k", &[]);
+    assert_eq!(h.take_actions(), [Action::Kick { id: 4, reason: "by export".into() }], "only the export's kick");
+    let log = h.take_log();
+    assert_eq!(log[0], "[plain] true");
+    assert!(log[1].starts_with("[plain] false") && log[1].contains("lacks the \"admin\" permission"), "{log:?}");
+
+    h.start("deep", r#"vicemp.command("d", function(n) print(vicemp.call("admin", "down", tonumber(n))) end)"#).unwrap();
+    h.command("d", &["3".into()]);
+    h.command("d", &["20".into()]);
+    let log = h.take_log();
+    assert_eq!(log[0], "[deep] 0");
+    assert!(log[1].contains("more than 8 deep"), "{log:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_chain_of_exports_cannot_outlast_the_first_calls_budget() {
+    let mut h = ScriptHost::new(Limits { memory_bytes: 8 << 20, call_budget: Duration::from_millis(100) });
+    // Each export spins 60 ms, under its own budget; two in a row would pass the caller's 100 ms.
+    h.start(
+        "slow",
+        r#"vicemp.export("wait", function()
+               local t = os.clock() while os.clock() - t < 0.06 do end return "done"
+           end)"#,
+    )
+    .unwrap();
+    h.start(
+        "caller",
+        r#"vicemp.command("go", function() print(vicemp.call("slow", "wait")) print(vicemp.call("slow", "wait")) end)"#,
+    )
+    .unwrap();
+    let started = Instant::now();
+    h.command("go", &[]);
+    assert!(started.elapsed() < Duration::from_millis(400), "{:?}", started.elapsed());
+    let log = h.take_log();
+    assert_eq!(log[0], "[caller] done", "{log:?}");
+    assert!(log.iter().any(|l| l.contains("time budget")), "the second call (or the caller) is stopped: {log:?}");
+}
+
+#[test]
+fn json_encodes_and_decodes_plain_data_within_limits() {
+    let mut h = host();
+    h.start(
+        "j",
+        r#"
+        local text = vicemp.json.encode({ name = "Alice", score = 12, ratio = 0.5, tags = { "a", "b" }, ok = true, empty = {} })
+        print(text)
+        local back = vicemp.json.decode(text)
+        print(back.name, back.score, back.ratio, back.tags[2], back.ok, #back.tags)
+        print(vicemp.json.decode('[1, null, 3]')[3], vicemp.json.decode('"x"'), vicemp.json.decode('null'))
+        print(vicemp.json.decode('{bad'))
+        print(vicemp.json.encode(function() end))
+        print(vicemp.json.encode({ 1, 2, x = 3 }))
+        print(vicemp.json.encode(0/0))
+        local t = {} t.t = t
+        print(vicemp.json.encode(t))
+        print(vicemp.json.decode(string.rep("[", 40) .. string.rep("]", 40)))
+        print(vicemp.json.decode(string.rep(" ", 300 * 1024)))
+        print(vicemp.json.encode(string.rep("x", 300 * 1024)))
+        local many = {} for i = 1, 20000 do many[i] = i end
+        print(vicemp.json.encode(many))
+        print(vicemp.json.decode("[" .. string.rep("1,", 20000) .. "1]"))
+        print(pcall(function() vicemp.json.encode = nil end))
+        "#,
+    )
+    .unwrap();
+    let log = h.take_log();
+    assert_eq!(log[0], r#"[j] {"empty":{},"name":"Alice","ok":true,"ratio":0.5,"score":12,"tags":["a","b"]}"#);
+    assert_eq!(log[1], "[j] Alice 12 0.5 b true 2");
+    assert_eq!(log[2], "[j] 3 x nil");
+    assert!(log[3].starts_with("[j] nil not JSON:"), "{log:?}");
+    assert!(log[4].starts_with("[j] nil a function cannot be encoded as JSON"), "{log:?}");
+    assert!(log[5].contains("JSON form"), "{log:?}");
+    assert!(log[6].contains("NaN"), "{log:?}");
+    assert!(log[7].contains("holds itself"), "{log:?}");
+    assert!(log[8].starts_with("[j] nil JSON too large: nested more than 16 deep"), "{log:?}");
+    assert!(log[9].contains("at most 262144 bytes"), "{log:?}");
+    assert!(log[10].contains("at most 262144 bytes"), "{log:?}");
+    assert!(log[11].contains("too many values"), "{log:?}");
+    assert!(log[12].contains("more than 10000 values"), "{log:?}");
+    assert!(log[13].starts_with("[j] false") && log[13].contains("readonly"), "{log:?}");
+}
+
+#[test]
+fn server_info_and_the_list_of_resources() {
+    let mut h = host();
+    h.set_server_info(ServerInfo { name: "Test server".into(), max_players: 32, tick_rate: 20 });
+    h.set_players([alice()]);
+    h.start("first", "").unwrap();
+    h.start(
+        "second",
+        r#"local s = vicemp.server()
+           print(s.name, s.maxPlayers, s.tickRate, s.playerCount, vicemp.resource(), table.concat(vicemp.resources(), ","))"#,
+    )
+    .unwrap();
+    assert_eq!(h.take_log(), ["[second] Test server 32 20 1 second first,second"]);
+    h.stop("first");
+    h.start("third", "print(table.concat(vicemp.resources(), ','))").unwrap();
+    assert_eq!(h.take_log(), ["[third] second,third"]);
+}
+
+#[test]
+fn resource_config_is_read_only_plain_data_and_bounded() {
+    let dir = temp_dir("config");
+    let src = r#"
+        local c = vicemp.config
+        print(c.greeting, c.max, c.ratio, c.on, #c.spawns, c.spawns[2][3], c.colours.red, c.list[2])
+        print(pcall(function() c.max = 1 end))
+        print(pcall(function() c.colours.red = 1 end))
+        print(pcall(function() rawset(c.list, 1, "z") end))"#;
+    resource(
+        &dir,
+        "configured",
+        r##"[config]
+greeting = "hi"
+max = 4
+ratio = 0.25
+on = true
+spawns = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.5]]
+list = ["a", "b"]
+[config.colours]
+red = "#ff0000"
+"##,
+        src,
+    );
+    resource(&dir, "none", "", "print(type(vicemp.config), next(vicemp.config))");
+    resource(&dir, "dated", "[config]\nwhen = 1979-05-27\n", "");
+    let big: String = (0..1100).map(|i| format!("k{i} = {i}\n")).collect();
+    resource(&dir, "big", &format!("[config]\n{big}"), "");
+    let long = "x".repeat(70 * 1024);
+    resource(&dir, "long", &format!("[config]\ntext = \"{long}\"\n"), "");
+    let mut h = host();
+    h.load_dir(&dir, "configured").unwrap();
+    let log = h.take_log();
+    assert_eq!(log[0], "[configured] hi 4 0.25 true 2 6.5 #ff0000 b");
+    for l in &log[1..] {
+        assert!(l.starts_with("[configured] false") && l.contains("readonly"), "{log:?}");
+    }
+    h.load_dir(&dir, "none").unwrap();
+    assert_eq!(h.take_log(), ["[none] table nil"]);
+    assert!(h.load_dir(&dir, "dated").unwrap_err().contains("date"));
+    assert!(h.load_dir(&dir, "big").unwrap_err().contains("more than 1000 values"));
+    assert!(h.load_dir(&dir, "long").unwrap_err().contains("bytes of text"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn other_resources_hear_starts_and_stops() {
+    let mut h = host();
+    h.start(
+        "watcher",
+        r#"vicemp.on("resourceStart", function(name) print("start", name) end)
+           vicemp.on("resourceStop", function(name) print("stop", name) end)"#,
+    )
+    .unwrap();
+    h.start("other", r#"vicemp.on("resourceStart", function(name) print("self?", name) end)"#).unwrap();
+    h.start("other", "").unwrap(); // a restart
+    h.stop("other");
+    assert!(h.start("broken", "error('no')").is_err());
+    assert_eq!(h.take_log(), ["[watcher] start other", "[watcher] stop other", "[watcher] start other", "[watcher] stop other"]);
+    h.start("x", r#"vicemp.command("fake", function() vicemp.emit("resourceStop", "watcher") end)"#).unwrap();
+    h.take_log();
+    h.command("fake", &[]);
+    assert!(h.take_log()[0].contains("use a name of your own"), "scripts cannot fake them");
+}
+
+#[test]
+fn intervals_have_a_minimum_period() {
+    let mut h = host();
+    h.start("fast", r#"vicemp.setInterval(1, function() print("tick", vicemp.time()) end)"#).unwrap();
+    for ms in [10, 20, 49, 50, 60, 99, 100] {
+        h.tick(ms * 1000);
+    }
+    assert_eq!(h.take_log(), ["[fast] tick 50", "[fast] tick 100"]);
+}

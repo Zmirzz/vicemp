@@ -6,7 +6,8 @@ never sent to players, and the server never sends code of any kind to a game (AG
 
 Status: Phase 3. Tested with the real server and simulated players
 (`tests/integration/tests/scripting.rs`, `tests/integration/tests/community.rs`,
-`crates/scripting/src/tests.rs`); not yet used in a session with the game.
+`tests/integration/tests/script_api.rs`, `crates/scripting/src/tests.rs`); not yet used in a
+session with the game.
 
 ## Resources
 
@@ -26,6 +27,10 @@ resources/
 description = "What it does"
 main = "server.lua"          # the script, inside the folder
 permissions = ["world"]      # see Permissions
+
+[config]                     # read by the script as vicemp.config (see Configuration)
+greeting = "Welcome"
+spawns = [[0.0, 0.0, 10.0], [5.0, 0.0, 10.0]]
 ```
 
 Names are 1-64 letters, digits, `-` and `_`. `[resources] start` lists those started with the
@@ -67,11 +72,17 @@ Anything else is a console command a resource added with `vicemp.command`.
 
 - Each resource has its **own Luau state**. Resources do not share globals; they talk through
   events (`vicemp.emit`).
-- Luau's **sandbox mode**: the standard library and the `vicemp` table are read-only. There is no
-  file, process or network access (`io`, `os.execute`, `require` are absent).
+- Luau's **sandbox mode**: the standard library and the `vicemp` table (with `vicemp.store`,
+  `vicemp.json` and `vicemp.config`) are read-only. There is no file, process or network access
+  (`io`, `os.execute`, `require` are absent).
 - **Memory**: `[resources] memory_mb` per resource (default 64).
 - **Time**: every call into a script (its main chunk, a handler, a timer, a command) may run for
   `[resources] call_budget_ms` (default 50). A script that runs longer is stopped with an error.
+  An export another resource calls gets its own budget, but never runs past the deadline of the
+  call that started the chain (see Exports).
+- **Plain data**: whatever crosses from one resource to another (`vicemp.emit`, `vicemp.call`) or
+  into JSON is copied: `nil`, booleans, numbers, text and tables of those, nested at most 16 deep,
+  10,000 values in all. A table that holds itself goes over the depth limit.
 - Errors are logged with the resource's name and never stop the server. A handler that fails counts
   as not having answered: a failing `playerHit` handler does not cancel the hit.
 
@@ -90,6 +101,8 @@ Everything is in the `vicemp` table. Player ids are numbers; positions are metre
 | `playerHit`        | `attacker`, `victim`, `amount` | After the server's own checks (`[combat]`). Return `false` to cancel it |
 | `playerChat`       | `id`, `text`                   | A chat line (not a `/command`). Return `false` to keep it from everyone |
 | `playerTooFast`    | `id`, `metres`, `seconds`      | The player's character moved faster than `movement.max_speed` allows (after `[movement]`'s own action) |
+| `resourceStart`    | `name`                         | Another resource started (or restarted). A resource does not hear its own start; `vicemp.resources()` lists those already running |
+| `resourceStop`     | `name`                         | Another resource stopped (from the console, or before a restart). Not sent when the server shuts down |
 
 Any other name (1-64 letters, digits, `-`, `_`, `:`, `.`) is an event resources send each other.
 A server event's name in the wrong case (`playerjoin`) is refused as a typo.
@@ -106,6 +119,63 @@ dropped with a log line.
 -- in "races":   vicemp.emit("races:finished", id, { place = 1, time = 93.4 })
 -- in "scores":  vicemp.on("races:finished", function(id, result) ... end)
 ```
+
+### Exports: `vicemp.export(name, function)` and `vicemp.call(resource, name, ...)`
+
+A resource offers functions to the others with `vicemp.export`; another resource runs one with
+`vicemp.call`, straight away, and gets its results:
+
+```lua
+-- in "bank":
+vicemp.export("balance", function(id) return balances[id] or 0, "coins" end)
+-- in "hud":
+local amount, currency = vicemp.call("bank", "balance", id)
+if not amount then vicemp.log("bank said: " .. currency) end
+```
+
+- Arguments and results are copied as plain data (see Limits); a function, or a table that holds
+  itself, cannot cross. Changing a copied table does not change the other resource's.
+- A failure is never raised in the caller: `vicemp.call` returns `nil` and a message when the
+  resource is not running, has no such export, the arguments or results are not plain data, or
+  the export failed (its error is also logged under the exporting resource's name).
+- Export names are 1-64 letters, digits, `-` and `_`; exporting a name again replaces it.
+- Calls nest at most 8 deep (an export that calls an export ...); deeper calls return `nil` and a
+  message.
+- The export runs in its own resource, with its own time budget, but never past the deadline of
+  the call that started the chain: an export that runs until it is stopped also uses up the
+  caller's budget, and the caller is stopped too. A chain of exports cannot hold the server
+  longer than one call's budget.
+- **An export acts with its own resource's permissions**, not the caller's. A resource with
+  `admin` that exports a function which kicks lets every resource kick through it: export only
+  what any resource may use.
+- A stopped resource's exports go with it.
+
+### JSON: `vicemp.json.encode(value)` and `vicemp.json.decode(text)`
+
+- `encode` takes plain data and returns JSON text. A table whose keys are exactly 1 to n is an
+  array; a table with only text keys is an object (keys sorted); an empty table is `{}`. Other
+  tables (mixed keys, holes), NaN and infinities have no JSON form.
+- `decode` takes JSON text and returns the value. `null` becomes `nil`, so a `null` in an array
+  leaves a hole and in an object drops the key.
+- Both return `nil` and a message on failure instead of raising an error. Text is at most 256 KiB
+  either way; decoded values follow the plain-data limits (16 deep, 10,000 values).
+
+### The server and its resources
+
+- `vicemp.server()`: a table with `name`, `maxPlayers`, `tickRate` (from `[server]` in
+  `server.toml`) and `playerCount` (players in the player list now). A copy: changing it changes
+  nothing.
+- `vicemp.resource()`: the calling resource's name.
+- `vicemp.resources()`: the names of the running resources, in the order they started (a resource
+  is listed from the start of its own main chunk).
+
+### Configuration: `vicemp.config`
+
+The `[config]` table of the resource's `resource.toml`, read-only. Values are text, numbers,
+booleans, and arrays and tables of those, nested at most 16 deep; at most 1000 values and 64 KiB
+of text in all. A date, or a `[config]` over the limits, stops the resource from starting. Without
+`[config]`, `vicemp.config` is an empty table. Resources started from code (not from a folder) have
+an empty one. The file is read when the resource starts: `restart <name>` picks up a change.
 
 ### Reading the world
 
@@ -170,8 +240,12 @@ inventories (ROADMAP: gameplay belongs to resources).
 
 ### Timers and logging
 
-- `vicemp.setTimeout(ms, function)` and `vicemp.setInterval(ms, function)` (at least 1 ms) return
-  a timer id; `vicemp.clearTimer(id)` removes it. Timers run on server ticks, earliest first.
+- `vicemp.setTimeout(ms, function)` and `vicemp.setInterval(ms, function)` return a timer id;
+  `vicemp.clearTimer(id)` removes it. Timers run on server ticks (`[server] tick_rate`, 20 per
+  second by default), earliest first.
+- An interval runs at most every **50 ms**: a shorter period is raised to 50 ms. There is no
+  per-tick callback; something that must run often is an interval, and each run has the time
+  budget. A timeout may be 0 ms (the next tick).
 - `vicemp.log(...)` and `print(...)`: write to the server log, prefixed with the resource's name.
 
 ## Bans

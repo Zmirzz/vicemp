@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use vicemp_scripting::{Limits, ScriptHost};
+use vicemp_scripting::{Limits, ScriptHost, ServerInfo};
 use vicemp_server::{Ban, Config, Server};
 
 const METRICS_EVERY: Duration = Duration::from_secs(30);
@@ -123,6 +123,12 @@ fn start_scripts(server: &mut Server, cfg: &Config, base: &Path) {
         call_budget: Duration::from_millis(r.call_budget_ms as u64),
     })
     .with_store(base.join(&r.data));
+    // Also set by `set_scripts`; here so main chunks already see it.
+    host.set_server_info(ServerInfo {
+        name: cfg.server.name.clone(),
+        max_players: cfg.server.max_players,
+        tick_rate: cfg.server.tick_rate,
+    });
     for name in &r.start {
         match host.load_dir(&dir, name) {
             Ok(()) => tracing::info!(resource = name, "resource started"),

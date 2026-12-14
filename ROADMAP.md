@@ -97,6 +97,10 @@ Client scripts only sandboxed, never native.
       server messages; bans (`bans.toml`), `playerConnecting` refusals, worlds (`setWorld`),
       spawn points, `vicemp.store` key-value storage. Tested with the real server and simulated
       players
+- [x] Resource exports (`vicemp.export` / `vicemp.call`, plain data, depth and time limits),
+      `vicemp.json`, `vicemp.server` / `vicemp.resource` / `vicemp.resources`, per-resource
+      `[config]`, `resourceStart` / `resourceStop` events, a 50 ms floor on `setInterval`. Tested
+      with the real server and simulated players; no wire change
 - [ ] Chat box in the game: built on ScriptHook VI's `UI_DRAW_TEXT` / `UI_DRAW_RECT` draw list,
       keyboard callback and `input_block` (with `notify` as a fallback); not run yet
 - [ ] Client scripts (sandboxed, never native)
