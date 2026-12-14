@@ -7,16 +7,18 @@
 pub mod codec;
 pub mod event;
 pub mod packet;
+pub mod snapshot;
 pub mod types;
 
 pub use codec::{Error, Result};
 pub use event::{Event, MAX_CHAT, MAX_EVENT_LEN, MAX_HEALTH, MAX_PING_ENTRIES, MAX_SAY, Vitals, leave_reason};
 pub use packet::{
     HEADER_LEN, Header, MAX_RELIABLE_PER_PACKET, MAX_SERVER_NAME, MAX_SNAPSHOT_ENTRIES, MAX_STATE_ENTRIES, Message, Packet,
-    QUERY_LEN, RefuseReason, ServerInfo, SnapshotEntry, decode_info_any_version, decode_query_any_version,
-    decode_refuse_any_version, peek_protocol, reliable_wire_len,
+    QUERY_LEN, RefuseReason, ServerInfo, decode_info_any_version, decode_query_any_version, decode_refuse_any_version,
+    peek_protocol, reliable_wire_len,
 };
-pub use types::{EntityKind, MAX_COORD, NetId, Owner, PlayerId, TransformState, WorldId, state_flags};
+pub use snapshot::{EntryBody, MAX_BASELINE_AGE, QDelta, QTransform, SnapshotEntry, UNCOMPRESSED_ENTRY_LEN};
+pub use types::{EntityKind, MAX_COORD, MAX_SPEED, NetId, Owner, PlayerId, TransformState, WorldId, state_flags};
 
 /// `'VMP1'` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"VMP1");

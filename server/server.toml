@@ -32,6 +32,8 @@ required_build = "b99f876b74d4a77f"
 timeout_ms = 10000
 max_packets_per_second = 120
 max_hellos_per_second = 50
+# Snapshot bytes a second per player. An entity update takes about 16 bytes as a delta from
+# what the player acknowledged, at most 33 in full, plus 29 bytes a datagram (16 updates each).
 max_send_bytes_per_second = 65536
 interest_radius = 300.0
 max_visible_entities = 128

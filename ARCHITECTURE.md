@@ -98,9 +98,10 @@ on an incomplete adapter joins, receives state and keeps working with whatever t
 ## 6. Replication
 
 - Reliable ordered events: joins, leaves, spawns, despawns, ownership, time, weather.
-- Unreliable snapshots: newest state of each visible entity, nearest first, within a per-player
-  byte budget (`max_send_bytes_per_second`). Far entities can starve when the budget is tight;
-  priority accumulation is ROADMAP Phase 4.
+- Unreliable snapshots: newest state of each visible entity, by accumulated priority (nearer
+  gains faster, sending resets it), within a per-player byte budget (`max_send_bytes_per_second`).
+  Entries are quantised and, where the player acknowledged an earlier state of the entity, sent
+  as a delta from it (`protocol::snapshot`, `transport::delta`; wire spec "Snapshot entries").
 - Interest: a uniform grid; an entity is visible within `interest_radius` in the same world, up
   to `max_visible_entities`. Leaving range despawns it for that client.
 - Clients interpolate remote entities ~100 ms behind using the clock offset from Ping/Pong

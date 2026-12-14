@@ -16,7 +16,7 @@ use vicemp_game_api::{Capability, EntityKind, GameApi, GameError, GameHandle, Re
 use vicemp_protocol::{
     Event, Message, NetId, Owner, Packet, PlayerId, RefuseReason, TransformState, Vitals, WorldId, password_proof,
 };
-use vicemp_transport::{ClockSync, Connection, InterpBuffer, SampleKind};
+use vicemp_transport::{ClockSync, Connection, HistoryStats, InterpBuffer, SampleKind, SnapshotHistory};
 
 pub const HELLO_RESEND_US: u64 = 500_000;
 pub const PING_EVERY_US: u64 = 1_000_000;
@@ -126,6 +126,8 @@ pub struct ClientSession {
     cfg: ClientConfig,
     phase: Phase,
     conn: Connection,
+    /// Snapshot states by entity and packet, to resolve the server's deltas.
+    history: SnapshotHistory,
     clock: ClockSync,
     salt: Option<[u8; 16]>,
     started_us: Option<u64>,
@@ -165,6 +167,7 @@ impl ClientSession {
             cfg,
             phase: Phase::Connecting,
             conn: Connection::new(0),
+            history: SnapshotHistory::new(),
             clock: ClockSync::new(),
             salt: None,
             started_us: None,
@@ -195,6 +198,12 @@ impl ClientSession {
 
     pub fn phase(&self) -> &Phase {
         &self.phase
+    }
+
+    /// Snapshot entries resolved this session: full states, deltas, and deltas dropped because
+    /// their baseline was unknown (zero unless the server breaks the protocol).
+    pub fn snapshot_stats(&self) -> HistoryStats {
+        self.history.stats
     }
 
     pub fn my_entity(&self) -> Option<NetId> {
@@ -267,6 +276,7 @@ impl ClientSession {
             }
             (Phase::Connecting, Message::Welcome { player, .. }) => {
                 self.conn = Connection::new(p.header.session);
+                self.history = SnapshotHistory::new();
                 self.phase = Phase::Joined { player: *player };
                 self.log.push(format!("joined as player {}", player.0));
             }
@@ -282,6 +292,7 @@ impl ClientSession {
             _ => {}
         }
         self.last_heard_us = Some(now_us);
+        let seq = p.header.seq;
         let Some(rx) = self.conn.receive(p) else { return };
         for ev in rx.events {
             match Event::decode(&ev) {
@@ -294,10 +305,12 @@ impl ClientSession {
             // The server measures our round trip: answer on the next poll.
             Message::Ping { t0 } => self.pong_owed = Some(t0),
             Message::Snapshot { server_time_us, entries } => {
-                for e in entries {
-                    if let Some(r) = self.entities.get_mut(&e.id) {
-                        let t = server_time_us.saturating_sub(e.age_ms as u64 * 1000);
-                        r.interp.push(t, e.state);
+                // Every accepted snapshot goes through the history, also for entities not
+                // spawned here: the server may use any of them as a baseline later.
+                for (id, age_ms, state) in self.history.resolve(seq, &entries) {
+                    if let Some(r) = self.entities.get_mut(&id) {
+                        let t = server_time_us.saturating_sub(age_ms as u64 * 1000);
+                        r.interp.push(t, state);
                     }
                 }
             }
@@ -308,6 +321,7 @@ impl ClientSession {
 
     fn restart_session(&mut self, session: u32, player: PlayerId) {
         self.conn = Connection::new(session);
+        self.history = SnapshotHistory::new();
         self.phase = Phase::Joined { player };
         self.my_entity = None;
         self.players.clear();

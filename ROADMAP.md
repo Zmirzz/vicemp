@@ -130,7 +130,10 @@ protocol; Ctrl+C handling; long-run soak tests.
       `restart <resource>`, an optional log file (`server.log_file`). Tested with the real server
       and simulated players; the log file and allowlist file are unit-tested, not run as a service
 - [ ] Other plausibility over time (health, hit timing)
-- [ ] Delta compression
+- [x] Delta compression: snapshot entries quantised (1 mm, 1/32 m/s, 32-bit "smallest three"
+      rotation) and sent as deltas from the newest state the player acknowledged, full state
+      when there is none (protocol 3, kind 6). In a simulated run of 20 moving players an entry
+      averages 15.9 bytes instead of 60; clients converge with 20% loss. Simulated network only
 - [ ] Encryption and authenticated sessions
 
 ## Later, only when the above holds

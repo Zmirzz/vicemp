@@ -6,6 +6,7 @@
 
 use crate::codec::{Error, Reader, Result, Writer};
 use crate::event::{MAX_EVENT_LEN, net_id};
+use crate::snapshot::SnapshotEntry;
 use crate::types::{NetId, PlayerId, TransformState};
 use crate::{MAGIC, MAX_NAME, MAX_PACKET, MAX_REFUSE_TEXT, PROTOCOL_VERSION};
 
@@ -152,14 +153,6 @@ impl ServerInfo {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SnapshotEntry {
-    pub id: NetId,
-    /// Milliseconds between the server receiving this state and the snapshot's `server_time_us`.
-    pub age_ms: u16,
-    pub state: TransformState,
-}
-
 /// The body of a packet. Kinds are listed in `docs/protocol/wire.md`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
@@ -180,7 +173,9 @@ pub enum Message {
     Refuse { reason: RefuseReason, text: String },
     /// c→s: states of entities this client owns.
     StateUpdate { client_time_us: u64, entries: Vec<(NetId, TransformState)> },
-    /// s→c: newest states of entities in this client's interest.
+    /// s→c: newest states of entities in this client's interest, compressed: each entry is a
+    /// full quantised state or a delta from a state the client acknowledged (see
+    /// [`crate::snapshot`]; resolving deltas needs the client's history, in `vicemp-transport`).
     Snapshot { server_time_us: u64, entries: Vec<SnapshotEntry> },
     /// Either way: a round-trip request, `t0` = the sender's time at send. The client's feeds its
     /// clock sync; the server's measures the player's ping.
@@ -267,9 +262,7 @@ impl Message {
                 w.u64(*server_time_us);
                 w.u8(entries.len() as u8);
                 for e in entries {
-                    w.u32(e.id.0);
-                    w.u16(e.age_ms);
-                    e.state.encode(w);
+                    e.encode(w);
                 }
             }
             Message::Ping { t0 } => w.u64(*t0),
@@ -329,7 +322,7 @@ impl Message {
                 }
                 let mut entries = Vec::with_capacity(n);
                 for _ in 0..n {
-                    entries.push(SnapshotEntry { id: net_id(r)?, age_ms: r.u16()?, state: TransformState::decode(r)? });
+                    entries.push(SnapshotEntry::decode(r)?);
                 }
                 Message::Snapshot { server_time_us, entries }
             }
@@ -504,6 +497,7 @@ pub fn decode_info_any_version(buf: &[u8]) -> Option<(u16, ServerInfo)> {
 mod tests {
     use super::*;
     use crate::Event;
+    use crate::snapshot::{EntryBody, QDelta, QTransform};
 
     fn samples() -> Vec<Message> {
         let s = TransformState::with_yaw([10.0, -20.0, 30.0], 1.0, [1.0, 2.0, 0.0]);
@@ -515,7 +509,25 @@ mod tests {
             Message::StateUpdate { client_time_us: 5, entries: vec![(NetId(1), s)] },
             Message::Snapshot {
                 server_time_us: 7,
-                entries: (1..=MAX_SNAPSHOT_ENTRIES as u32).map(|i| SnapshotEntry { id: NetId(i), age_ms: 3, state: s }).collect(),
+                entries: (1..=MAX_SNAPSHOT_ENTRIES as u32)
+                    .map(|i| {
+                        let full = SnapshotEntry::full(NetId(i * 1000), 3, &s);
+                        if i % 2 == 0 {
+                            return full;
+                        }
+                        // Odd entries: deltas of every shape, from nothing changed to all fields.
+                        let base = QTransform::quantise(&TransformState::default());
+                        let to = QTransform::quantise(&TransformState { flags: (i as u16) & 3, ..s });
+                        let mut delta = QDelta::between(&base, &to);
+                        if i % 3 == 0 {
+                            delta.rot = None;
+                        }
+                        if i % 5 == 0 {
+                            delta = QDelta::default();
+                        }
+                        SnapshotEntry { body: EntryBody::Delta { base: i as u8, delta }, ..full }
+                    })
+                    .collect(),
             },
             Message::Ping { t0: 1 },
             Message::Pong { t0: 1, t1: 2 },

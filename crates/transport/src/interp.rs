@@ -158,6 +158,44 @@ mod tests {
         assert_eq!(s.pos[0], 2.0);
     }
 
+    /// Interpolating snapshot-quantised states (1 mm, 1/32 m/s, 32-bit rotation) stays within
+    /// the quantisation error of interpolating the exact states, between snapshots and while
+    /// extrapolating.
+    #[test]
+    fn quantised_snapshots_stay_close_to_exact_ones() {
+        use vicemp_protocol::QTransform;
+        let path = |t: f64| {
+            let a = t * 0.6;
+            TransformState::with_yaw(
+                [1500.0 + 10.0 * a.cos(), -800.0 + 10.0 * a.sin(), 25.0 + t],
+                a as f32 + 1.5,
+                [(-6.0 * a.sin()) as f32, (6.0 * a.cos()) as f32, 1.0],
+            )
+        };
+        let (mut exact, mut quant) = (InterpBuffer::new(), InterpBuffer::new());
+        let (mut worst_pos, mut worst_rot) = (0.0f64, 0.0f32);
+        for k in 0..200u64 {
+            let t_us = 1_000_000 + k * 50_000;
+            let s = path(t_us as f64 / 1e6);
+            exact.push(t_us, s);
+            quant.push(t_us, QTransform::quantise(&s).to_state());
+            for step in 0..5u64 {
+                // Up to 150 ms past the newest snapshot: interpolated, then extrapolated.
+                let now = t_us + exact.delay_us + step * 30_000;
+                let (Some((a, ka)), Some((b, kb))) = (exact.sample(now), quant.sample(now)) else { panic!("held") };
+                assert_eq!(ka, kb);
+                let d = (0..3).map(|i| (a.pos[i] - b.pos[i]).powi(2)).sum::<f64>().sqrt();
+                worst_pos = worst_pos.max(d);
+                let dot: f32 = (0..4).map(|i| a.rot[i] * b.rot[i]).sum::<f32>().abs().min(1.0);
+                worst_rot = worst_rot.max(2.0 * dot.acos());
+            }
+        }
+        // 0.87 mm from position rounding, plus 150 ms of extrapolation with velocity off by up
+        // to 1/64 m/s per axis (4 mm).
+        assert!(worst_pos < 0.005, "{worst_pos} m");
+        assert!(worst_rot < 0.3f32.to_radians(), "{} degrees", worst_rot.to_degrees());
+    }
+
     #[test]
     fn rotation_takes_short_way() {
         let a = TransformState::with_yaw([0.0; 3], 3.0, [0.0; 3]);

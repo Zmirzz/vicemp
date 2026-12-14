@@ -13,6 +13,9 @@ ReVIvedMP `crates/revived-proto` (GPL-3.0-or-later) at commit
 - UDP, one message per datagram, at most **1200 bytes** (`MAX_PACKET`) so packets fit the
   common path MTU without IP fragmentation.
 - All integers little-endian. Floats IEEE-754; **non-finite floats are rejected** on decode.
+- `var`: LEB128 unsigned varint (7 bits a byte, low first, high bit = more), 1 to 5 bytes, at
+  most `u32::MAX`, shortest form only (a redundant zero last byte is rejected). `svar`: a signed
+  value zigzag-mapped (0, −1, 1, −2, … → 0, 1, 2, 3, …) and sent as `var`.
 - Strings: `u8` byte length + UTF-8; control characters rejected; each field has its own limit.
 - Blobs: `u16` byte length + bytes.
 - A decoder must consume the datagram exactly; trailing bytes are an error.
@@ -53,7 +56,7 @@ a fatal condition (`QueueFull`) and the server disconnects that player.
 | 3    | Welcome     | s→c | `u16 player (≠0)`, `u8 tick_rate (≠0)`, `u64 server_time_us`, `u16 max_players`         |
 | 4    | Refuse      | s→c | `u8 reason`, `str text (≤200)`                                                         |
 | 5    | StateUpdate | c→s | `u64 client_time_us`, `u8 n (≤8)`, `n × { u32 net_id; Transform }`                     |
-| 6    | Snapshot    | s→c | `u64 server_time_us`, `u8 n (≤16)`, `n × { u32 net_id; u16 age_ms; Transform }`        |
+| 6    | Snapshot    | s→c | `u64 server_time_us`, `u8 n (≤16)`, `n × SnapshotEntry` (compressed; see below)         |
 | 7    | Ping        | any | `u64 t0` (sender's clock)                                                              |
 | 8    | Pong        | any | `u64 t0` (echoed), `u64 t1` (answerer's clock)                                         |
 | 9    | Events      | any | empty; the packet exists to carry its reliable part                                    |
@@ -62,6 +65,8 @@ a fatal condition (`QueueFull`) and the server disconnects that player.
 | 12   | Info        | s→any | `u32 token`, `u16×3 version`, `u8 password (0/1)`, `u16 players`, `u16 max_players`, `[u8;8] required_build` (zero: any), `str name (≤64)`, `u8 n`, `n × str player (≤32)` |
 
 ### Transform (54 bytes)
+
+Used by StateUpdate and EntitySpawn. Snapshot sends the compressed form in "Snapshot entries".
 
 ```
 f64×3 pos        world metres; |v| ≤ 1e6 each
@@ -74,6 +79,64 @@ u16   flags      bit 0 PAUSED, bit 1 DEAD; actions (the owner's game's report): 
 
 The coordinate frame is the game's world frame **as reported by the game adapter**. No adapter
 reports positions yet (see `COMPATIBILITY.md`), so the axis convention is not yet verified.
+
+### Snapshot entries
+
+Snapshot entries are compressed: states are quantised, and an entity the client has already
+acknowledged a recent state of is sent as a **delta** from that state.
+
+```
+var   net_id      ≠ 0
+var   age_ms      ≤ 65535; ms between the server receiving this state and server_time_us
+u8    base        0 = QTransform follows; 1..=64 = Delta follows, from this entity's state in
+                  the packet whose seq is (this packet's seq − base), wrapping
+QTransform (24 bytes, when base = 0):
+  i32×3 pos       millimetres; |v| ≤ 1 000 000 000 (= 1e6 m)
+  u32   rot       "smallest three" quaternion, below
+  i16×3 vel       1/32 m/s; |vel| ≤ 32000 (= 1000 m/s)
+  u16   flags     as in Transform; unknown bits rejected
+Delta (when base ≥ 1):
+  u8    mask      bit 0 pos, bit 1 rot, bit 2 vel, bit 3 flags; other bits must be 0
+  svar×3 pos      if bit 0: change in millimetres
+  u32   rot       if bit 1: the new rotation
+  svar×3 vel      if bit 2: change in 1/32 m/s
+  u16   flags     if bit 3: the new flags
+```
+
+A field left out of a delta is unchanged. The result of a delta must satisfy the same bounds as
+a QTransform, or the datagram is rejected.
+
+**Rotation** (`rot`): bits 30–31 hold the index (0 = x … 3 = w) of the component with the largest
+magnitude, which is left out; the quaternion is negated first if needed so that component is
+positive (the same rotation). The other three, in index order, take bits 20–29, 10–19 and 0–9,
+each `round(c × 511 / (1/√2)) + 511` in 0..=1022 (1023 is rejected). The receiver rebuilds the
+left-out component as `√(1 − a² − b² − c²)`; three components whose squares sum above 1 are
+rejected.
+
+**Precision.** Positions are within 0.5 mm per axis of the server's state, velocities within
+1/64 m/s per axis (up to 1/16 m/s within 1% of the 1000 m/s cap, where the server scales an
+over-long vector down), rotations within 0.3° (bound; the worst of 20 000 random rotations in
+`crates/protocol/src/snapshot.rs` was 0.23°). Flags are exact. The states carried in
+EntitySpawn and StateUpdate are not quantised.
+
+**Baselines.** The server keeps, per player, the quantised states each snapshot packet carried
+until that packet is acknowledged (`ack`/`ack_bits`); an entity's newest acknowledged state is
+its baseline. It sends a delta only from a baseline at most 64 packets (`MAX_BASELINE_AGE`)
+older than the packet being built, and only when the delta is smaller than the full state;
+otherwise, and for an entity with no acknowledged state, it sends the QTransform. Positions and
+velocities are integers by then, so the client rebuilds exactly the server's state.
+
+The client keeps every state it resolves, by entity and packet `seq`, for 128 packets, whether or
+not the entity is spawned for it, and resolves every Snapshot its connection accepts (including
+late ones). Since a baseline only ever comes from a packet the client accepted, and every entry
+of such a packet was resolved, each delta's baseline is in the client's history. A delta whose
+baseline is missing anyway is dropped (and counted); the rest of the datagram still applies.
+Server and client start empty on every Welcome.
+
+Before compression (draft protocol 3 until this change) an entry was `u32 net_id`, `u16 age_ms`
+and a 54-byte Transform: 60 bytes. In the simulated run of `tests/integration/tests/snapshot.rs`
+(20 players running circles at 6 m/s, each seeing 19, 20 Hz, no loss) an entry averages
+15.9 bytes and snapshot datagrams are 3.3× smaller. These are simulated-network numbers only.
 
 ### Refuse reasons
 
@@ -169,7 +232,8 @@ forgets a player's ping when it leaves.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
 Version history: 3 added events 12–16 (server teleport and health, chat, player pings), refuse
-reasons 8–11, the Query and Info messages (kinds 11–12), and Ping/Pong from the server; 2 added events 8–11
+reasons 8–11, the Query and Info messages (kinds 11–12), Ping/Pong from the server, and compressed
+Snapshot entries (kind 6: quantised states and deltas from acknowledged baselines); 2 added events 8–11
 (health and damage) and the action flags; 1 was the first. This file was `wire-v2.md` before
 version 3.
 
@@ -224,6 +288,8 @@ client                                   server
   more the nearer it is (half as much at 50 m), and drops to zero when it is sent; the highest
   go first. Near entities update most often, and far ones still get through when the budget is
   short.
+- Snapshot entries are deltas from what the player acknowledged where possible (see "Snapshot
+  entries"), so an entity in steady motion costs about 16 bytes an update instead of 60.
 - Entities enter and leave a player's view through EntitySpawn/EntityDespawn as they cross
   `interest_radius` (with a per-player cap of `max_visible_entities`).
 - StateUpdate entries for entities the sender does not own are ignored.

@@ -18,11 +18,11 @@ use std::path::PathBuf;
 use vicemp_entities::{Change, InterestGrid, Registry};
 use vicemp_protocol::{
     EntityKind, Event, MAX_CHAT, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_PING_ENTRIES, MAX_SNAPSHOT_ENTRIES, Message, NetId,
-    Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, ServerInfo, SnapshotEntry, TransformState, Vitals, WorldId,
+    Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, ServerInfo, TransformState, Vitals, WorldId,
     decode_query_any_version, leave_reason, password_proof, peek_protocol,
 };
 use vicemp_scripting::{Action, PlayerView, ScriptHost};
-use vicemp_transport::{Connection, RttEstimator, TokenBucket};
+use vicemp_transport::{Baselines, Connection, RttEstimator, TokenBucket};
 
 pub use config::{Config, MoveAction};
 
@@ -63,6 +63,8 @@ struct Player {
     /// Snapshot priority of each visible entity: grows every tick, faster when near, and drops to
     /// 0 when the entity is sent, so far entities wait longer but never forever.
     priority: HashMap<NetId, f64>,
+    /// Entity states this player acknowledged, so snapshots can carry deltas from them.
+    baselines: Baselines,
     /// Dropped at the end of the current call (reliable queue overflow).
     kick: bool,
     /// Its character's health as it last reported it.
@@ -175,6 +177,8 @@ pub struct Sizes {
     pub visible: usize,
     /// Snapshot priorities kept, summed over players.
     pub priorities: usize,
+    /// Acknowledged snapshot baselines kept, summed over players.
+    pub baselines: usize,
 }
 
 /// Why the server turned down a reported hit (logged at debug level, counted in metrics).
@@ -309,6 +313,7 @@ impl Server {
             entities: self.registry.len(),
             visible: self.players.values().map(|p| p.visible.len()).sum(),
             priorities: self.players.values().map(|p| p.priority.len()).sum(),
+            baselines: self.players.values().map(|p| p.baselines.len()).sum(),
         }
     }
 
@@ -554,6 +559,7 @@ impl Server {
             world: WorldId(0),
             visible: BTreeSet::new(),
             priority: HashMap::new(),
+            baselines: Baselines::new(),
             kick: false,
             vitals: None,
             hits: TokenBucket::new(self.cfg.combat.max_hits_per_second as f64, self.cfg.combat.max_hits_per_second as f64),
@@ -638,7 +644,11 @@ impl Server {
             return;
         }
         p.last_heard_us = now_us;
-        let Some(rx) = p.conn.receive(packet) else { return };
+        let rx = p.conn.receive(packet);
+        for seq in p.conn.take_acked() {
+            p.baselines.acked(seq);
+        }
+        let Some(rx) = rx else { return };
         for bytes in &rx.events {
             match Event::decode(bytes) {
                 Ok(ev) => self.on_client_event(id, ev, now_us, out),
@@ -1561,21 +1571,27 @@ impl Server {
             // waited longest; ties go to the lower id, so the order is stable.
             let prio = |e: &vicemp_entities::Entity| p.priority.get(&e.id).copied().unwrap_or(0.0);
             ents.sort_by(|a, b| prio(b).total_cmp(&prio(a)).then(a.id.0.cmp(&b.id.0)));
+            p.baselines.retain(|id| p.visible.contains(id));
             for chunk in ents.chunks(MAX_SNAPSHOT_ENTRIES) {
-                let entries: Vec<SnapshotEntry> = chunk
+                // Entries are deltas from what this player acknowledged where that is smaller,
+                // naming their baseline by distance from this packet's sequence number.
+                let seq = p.conn.next_seq();
+                let (entries, states): (Vec<_>, Vec<_>) = chunk
                     .iter()
-                    .map(|e| SnapshotEntry {
-                        id: e.id,
-                        age_ms: (now_us.saturating_sub(e.updated_us) / 1000).min(u16::MAX as u64) as u16,
-                        state: e.state,
+                    .map(|e| {
+                        let age_ms = (now_us.saturating_sub(e.updated_us) / 1000).min(u16::MAX as u64) as u16;
+                        let (entry, q) = p.baselines.entry(seq, e.id, age_ms, &e.state);
+                        (entry, (e.id, q))
                     })
-                    .collect();
+                    .unzip();
                 let packet = p.conn.build(Message::Snapshot { server_time_us: now_us, entries });
+                debug_assert_eq!(packet.header.seq, seq);
                 let Ok(bytes) = packet.encode() else { continue };
                 if !p.send_budget.try_take(now_us, bytes.len() as f64) {
                     break;
                 }
                 out.push((p.addr, bytes));
+                p.baselines.sent(seq, states);
                 for e in chunk {
                     p.priority.insert(e.id, 0.0);
                 }

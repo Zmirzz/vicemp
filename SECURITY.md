@@ -29,18 +29,18 @@ use (`save_isolation`, RESEARCH.md §3.4).
 
 | Area | Measure | Where |
 |------|---------|-------|
-| Parsing | Size cap 1200 bytes; exact-length decode; never panics (fuzz-style tests); non-finite floats, control characters, unknown kinds/flags/events rejected | `crates/protocol` |
-| Values | Coordinates ≤ 1e6, speed ≤ 1000 m/s, quaternion renormalised, unknown flag bits rejected, ids ≠ 0 | `crates/protocol/src/types.rs` |
+| Parsing | Size cap 1200 bytes; exact-length decode; never panics (fuzz-style tests: truncations, bit flips, random snapshot entries); non-finite floats, control characters, unknown kinds/flags/events rejected; varints at most 5 bytes and in shortest form only | `crates/protocol` |
+| Values | Coordinates ≤ 1e6, speed ≤ 1000 m/s, quaternion renormalised, unknown flag bits rejected, ids ≠ 0; the same bounds for compressed snapshot states, checked again after a delta is applied, and packed rotations that are no unit quaternion rejected | `crates/protocol/src/types.rs`, `crates/protocol/src/snapshot.rs` |
 | Authority | Only an entity's owner may update it; clients cannot create, destroy or reassign entities | `apps/server`, `crates/entities` |
 | Rate limits | Per-player packet token bucket; global Hello bucket; global Query bucket (`[query]`); pending password challenges capped at 256; per-player chat bucket (`[chat]`); players joined per IP address (`network.max_players_per_address`, default 4) | `apps/server` |
 | Admission | Optional password; ban list by name and address; optional allowlist of names (`server.allowlist`); a ban or allowlist file that does not read stops startup | `apps/server` |
 | Server files | Paths the server writes (`allowlist`, `log_file`) must be relative and stay inside the server folder (no `..`, root, drive or `:`); lists are written through a temporary file and a rename | `apps/server` |
 | Chat | Lines ≤ 150 bytes from players, ≤ 200 from the server, no control characters; the client also drops `~` (game HUD markup) before drawing; never forwarded as sent (server decides) | `crates/protocol`, `apps/server`, `apps/client/src/chat.rs` |
 | Scripts | Separate sandboxed Luau states with memory and time caps; actions that change players or the world need a permission from `resource.toml`; emitted events, export arguments and results carry plain data only (copied, at most 10,000 values, 16 deep) and are capped per call; exports nest at most 8 deep and never run past the deadline of the call that started the chain; an export acts with its own resource's permissions; JSON text at most 256 KiB each way; `[config]` read-only, at most 1000 values and 64 KiB of text; `setInterval` at least 50 ms; stored values bounded in size and count | `crates/scripting` |
-| Memory | Reliable send queue capped (overflow disconnects); receive window and reorder buffer bounded; entity count capped | `crates/transport`, `crates/entities` |
+| Memory | Reliable send queue capped (overflow disconnects); receive window and reorder buffer bounded; entity count capped; snapshot baselines bounded: the server keeps unacknowledged snapshot states for 64 packets and baselines only for entities in view, the client keeps states for 128 packets and sweeps entities it no longer hears of | `crates/transport`, `crates/entities` |
 | Sessions | Random non-zero session id per join; packets with the wrong session dropped | `apps/server` |
 | Bandwidth | Per-player send budget per second, shared by snapshot priority so no entity in view starves | `apps/server` |
-| Client | Logs and ignores malformed server data; refuses unknown game builds | `crates/client-core`, `crates/vodka-adapter` |
+| Client | Logs and ignores malformed server data; refuses unknown game builds; a snapshot delta whose baseline it does not hold is dropped and counted, never guessed | `crates/client-core`, `crates/vodka-adapter` |
 
 ## Known weaknesses (accepted for now, tracked in ROADMAP)
 

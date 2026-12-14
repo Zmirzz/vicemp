@@ -33,6 +33,9 @@ pub struct Sim {
     pub loss: f64,
     pub tick_us: u64,
     pub poll_us: u64,
+    /// When set, every datagram the server sends to a client is copied here (before the link
+    /// can lose it), for tests that measure what goes on the wire.
+    pub tap: Option<Vec<(SocketAddr, Vec<u8>)>>,
     rng: u64,
     wire: VecDeque<InFlight>,
     next_tick_us: u64,
@@ -49,6 +52,7 @@ impl Sim {
             loss: 0.0,
             tick_us,
             poll_us: 16_667,
+            tap: None,
             rng: 0x9e37_79b9_7f4a_7c15,
             wire: VecDeque::new(),
             next_tick_us: 0,
@@ -82,6 +86,9 @@ impl Sim {
     }
 
     fn send(&mut self, from: SocketAddr, to: Option<SocketAddr>, bytes: Vec<u8>) {
+        if let (Some(tap), Some(to)) = (self.tap.as_mut(), to) {
+            tap.push((to, bytes.clone()));
+        }
         if !self.lose() {
             self.wire.push_back(InFlight { at_us: self.now_us + self.latency_us, from, to, bytes });
         }

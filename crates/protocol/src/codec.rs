@@ -2,7 +2,7 @@
 //!
 //! Adapted from ReVIvedMP `crates/revived-proto/src/codec.rs` (GPL-3.0-or-later), commit
 //! 60ea182faa435df8e221008595c40b3746dcb779. Changes: u16 length-prefixed byte blobs, a string
-//! validator that rejects control characters, and finite-float readers.
+//! validator that rejects control characters, finite-float readers and LEB128 varints.
 
 use std::fmt;
 
@@ -83,6 +83,20 @@ impl Writer {
         self.u8(end as u8);
         self.bytes(&s.as_bytes()[..end]);
     }
+    /// LEB128 unsigned varint: 7 bits a byte, low bits first, high bit set on all but the last
+    /// byte. 1 to 5 bytes.
+    pub fn var_u32(&mut self, mut v: u32) {
+        while v >= 0x80 {
+            self.u8((v as u8 & 0x7f) | 0x80);
+            v >>= 7;
+        }
+        self.u8(v as u8);
+    }
+    /// A signed value as a zigzag-mapped varint (0, -1, 1, -2, ... become 0, 1, 2, 3, ...), so
+    /// small magnitudes of either sign take one byte.
+    pub fn var_i32(&mut self, v: i32) {
+        self.var_u32(zigzag(v));
+    }
     /// `u16` length + bytes. Callers check the limit before encoding.
     pub fn blob(&mut self, v: &[u8]) {
         let n = v.len().min(u16::MAX as usize);
@@ -149,6 +163,32 @@ impl<'a> Reader<'a> {
         }
         Ok(s.to_owned())
     }
+    /// A LEB128 varint written by [`Writer::var_u32`]. Only the shortest encoding of a value is
+    /// accepted: more than 5 bytes, a value above `u32::MAX` or a redundant zero last byte is an
+    /// error.
+    pub fn var_u32(&mut self) -> Result<u32> {
+        let mut v: u32 = 0;
+        for i in 0..5 {
+            let b = self.u8()?;
+            let bits = (b & 0x7f) as u32;
+            if i == 4 && b > 0x0f {
+                return Err(Error::BadValue("varint too large"));
+            }
+            v |= bits << (7 * i);
+            if b & 0x80 == 0 {
+                if i > 0 && b == 0 {
+                    return Err(Error::BadValue("varint not minimal"));
+                }
+                return Ok(v);
+            }
+        }
+        // Not reached (a fifth byte above 0x0f is refused above); kept so decoding cannot panic.
+        Err(Error::BadValue("varint too long"))
+    }
+    /// A zigzag varint written by [`Writer::var_i32`].
+    pub fn var_i32(&mut self) -> Result<i32> {
+        Ok(unzigzag(self.var_u32()?))
+    }
     /// `u16` length + bytes, at most `max`.
     pub fn blob(&mut self, max: usize) -> Result<Vec<u8>> {
         let n = self.u16()? as usize;
@@ -162,9 +202,40 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn zigzag(v: i32) -> u32 {
+    ((v << 1) ^ (v >> 31)) as u32
+}
+
+fn unzigzag(v: u32) -> i32 {
+    ((v >> 1) as i32) ^ -((v & 1) as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn varints_round_trip_and_reject_bad_forms() {
+        for v in [0u32, 1, 127, 128, 300, 16_383, 16_384, u32::MAX >> 1, u32::MAX] {
+            let mut w = Writer::new();
+            w.var_u32(v);
+            let mut r = Reader::new(&w.buf);
+            assert_eq!(r.var_u32().unwrap(), v);
+            r.finish().unwrap();
+        }
+        for v in [0i32, -1, 1, -64, 63, -65, 64, i32::MIN, i32::MAX] {
+            let mut w = Writer::new();
+            w.var_i32(v);
+            assert_eq!(Reader::new(&w.buf).var_i32().unwrap(), v);
+            if (-64..64).contains(&v) {
+                assert_eq!(w.buf.len(), 1, "{v} fits in one byte");
+            }
+        }
+        // Six bytes, a fifth byte above u32, a redundant zero byte, and a cut varint.
+        for bad in [&[0x80u8, 0x80, 0x80, 0x80, 0x80, 0x01][..], &[0xff, 0xff, 0xff, 0xff, 0x10], &[0x81, 0x00], &[0x80]] {
+            assert!(Reader::new(bad).var_u32().is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn round_trip_and_short_reads() {
