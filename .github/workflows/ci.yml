@@ -34,6 +34,15 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p vicemp-server -p vicemp-bot
 
+  smoke:
+    # Real server and bots over UDP on localhost: query, join, chat, combat, churn, SIGINT.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p vicemp-server -p vicemp-bot
+      - run: bash scripts/smoke.sh
+
   client-plugin:
     runs-on: windows-latest
     steps:
