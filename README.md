@@ -41,6 +41,7 @@ pushes to `main` that change the site or workflow deploy automatically.
 | [SECURITY.md](SECURITY.md) | Threat model, measures, known weaknesses |
 | [UPSTREAM.md](UPSTREAM.md) | Adapted code and attribution |
 | [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) | How to contribute |
+| [docs/server.md](docs/server.md) | Running a server: files, console, queries, load tests, service |
 | [docs/protocol/wire.md](docs/protocol/wire.md) | Wire protocol |
 | [docs/scripting.md](docs/scripting.md) | Server scripting (Luau resources) |
 
