@@ -25,6 +25,9 @@ All paths are relative to the config file, so a server folder can be copied or m
 | File or folder | Key | Written when |
 |---|---|---|
 | `bans.toml` | `[server] bans` | the ban list changes; read at start (a broken file stops the start) |
+| `server.key` | `[server] key` | first start, if missing. Keep it private and retain it across restarts |
+| Allowlist file | `[server] allowlist` | allowlist changes, when enabled |
+| Log file | `[server] log_file` | each log entry, when enabled |
 | `data/<resource>.toml` | `[resources] data` | resources store values (`vicemp.store`): changed values each server tick, and on stop |
 | `resources/<name>/` | `[resources] dir` | never: your scripts |
 
@@ -52,8 +55,19 @@ player names (`player_names = false`) or turns answers off.
 
 Logs go to stderr; `RUST_LOG=debug` shows more, `RUST_LOG=warn` less. Every 30 seconds the
 server logs a `metrics` line: players, entities, packets and KiB in and out, malformed and
-rate-limited packets, rejected updates, hits forwarded and rejected, deaths, chat lines,
-queries and moves faster than `[movement] max_speed`.
+rate-limited packets, rejected updates, hits forwarded and rejected, deaths, chat lines and
+queries. `hits_rate_limited` counts rejections from the attacker's rate or burst limit, and
+`rapid_health_gains` counts health reports past the configured allowance.
+
+## Combat timing
+
+`[combat] max_hits_per_second` controls how quickly each player's hit allowance refills.
+`hit_burst` caps the allowance for hits that arrive together. Its default of 0 uses the
+per-second limit. `hit_credit_ms` controls how long a hit may be credited on death and defaults
+to 5000 ms.
+
+Set `max_health_gain_per_second` to a positive number to count rapid gains and log them at
+`RUST_LOG=debug`. The server accepts the reported health even when it logs a gain.
 
 ## Load testing
 
@@ -66,6 +80,8 @@ target/release/vicemp-bot --server 127.0.0.1:7788 --count 20 --chat 5 --fight 2 
 
 The bots chat, report hits on each other and leave and rejoin, then print a summary. Set
 `[game] required_build = ""` on a test server, or pass the same `--build` it requires.
+Set `[network] max_players_per_address = 0` on a localhost test server to run more than four
+bots from the same IP. Use `--server-key HEX` to pin the server's public key, printed at startup.
 `scripts/smoke.sh` does a short run of all of this and is what CI runs on every push.
 
 Bots prove the server and the network protocol only. Nothing about the game itself is tested
@@ -103,5 +119,6 @@ not ship or recommend a service wrapper.
 
 ## Security
 
-Read `SECURITY.md` before running a public server. In short, traffic is not encrypted yet, so
-do not reuse a valuable password as the server password, and bans are by name and address only.
+Read `SECURITY.md` before running a public server. Protocol 4 encrypts sessions using Noise NX.
+Share the public key with players so they can pin it for the first connection. Server queries
+remain public, and bans are by name and address.

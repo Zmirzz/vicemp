@@ -4,11 +4,17 @@
 //! one step against the game and returns the datagrams to send. The client plugin calls `poll`
 //! from its game-thread tick and moves datagrams through its network thread; simulated clients
 //! (`tools/bot`, `tests/integration`) call the same code against `vicemp-game-api-mock`.
+//! All of them run it as a [`SecureSession`], which seals and opens every datagram with the
+//! secure channel (`vicemp-secure`) while the session underneath works on plaintext packets.
 //!
 //! Remote entities are mirrored through [`GameApi`]: created when they enter this client's
 //! interest, moved every poll from the interpolation buffer, destroyed when they leave. When
 //! the game adapter does not support a kind, the entity is still tracked as data (its state is
 //! available for UI such as name tags) and the gap is reported once in [`ClientSession::take_log`].
+
+mod secure;
+
+pub use secure::SecureSession;
 
 use std::collections::BTreeMap;
 
@@ -16,7 +22,7 @@ use vicemp_game_api::{Capability, EntityKind, GameApi, GameError, GameHandle, Re
 use vicemp_protocol::{
     Event, Message, NetId, Owner, Packet, PlayerId, RefuseReason, TransformState, Vitals, WorldId, password_proof,
 };
-use vicemp_transport::{ClockSync, Connection, InterpBuffer, SampleKind};
+use vicemp_transport::{ClockSync, Connection, HistoryStats, InterpBuffer, SampleKind, SnapshotHistory};
 
 pub const HELLO_RESEND_US: u64 = 500_000;
 pub const PING_EVERY_US: u64 = 1_000_000;
@@ -110,10 +116,24 @@ pub struct ChatLine {
 /// Chat lines kept until the game side takes them.
 pub const CHAT_KEEP: usize = 100;
 
+/// One row of the scoreboard ([`ClientSession::scoreboard`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScoreRow {
+    pub id: PlayerId,
+    pub name: String,
+    /// Round trip in milliseconds: for this client its own clock-sync measurement (Ping/Pong), for
+    /// the others what the server last reported (event 16). `None` until known.
+    pub ping_ms: Option<u16>,
+    /// This client's own player.
+    pub me: bool,
+}
+
 pub struct ClientSession {
     cfg: ClientConfig,
     phase: Phase,
     conn: Connection,
+    /// Snapshot states by entity and packet, to resolve the server's deltas.
+    history: SnapshotHistory,
     clock: ClockSync,
     salt: Option<[u8; 16]>,
     started_us: Option<u64>,
@@ -121,8 +141,12 @@ pub struct ClientSession {
     last_ping_us: Option<u64>,
     last_state_us: Option<u64>,
     last_heard_us: Option<u64>,
+    /// The `t0` of the server's last Ping, answered with a Pong on the next poll.
+    pong_owed: Option<u64>,
     my_entity: Option<NetId>,
     pub players: BTreeMap<PlayerId, String>,
+    /// Players' pings as the server last reported them, milliseconds.
+    pub pings: BTreeMap<PlayerId, u16>,
     pub entities: BTreeMap<NetId, RemoteEntity>,
     world_time: Option<(u16, u32)>,
     weather: Option<u32>,
@@ -149,6 +173,7 @@ impl ClientSession {
             cfg,
             phase: Phase::Connecting,
             conn: Connection::new(0),
+            history: SnapshotHistory::new(),
             clock: ClockSync::new(),
             salt: None,
             started_us: None,
@@ -156,8 +181,10 @@ impl ClientSession {
             last_ping_us: None,
             last_state_us: None,
             last_heard_us: None,
+            pong_owed: None,
             my_entity: None,
             players: BTreeMap::new(),
+            pings: BTreeMap::new(),
             entities: BTreeMap::new(),
             world_time: None,
             weather: None,
@@ -179,6 +206,12 @@ impl ClientSession {
         &self.phase
     }
 
+    /// Snapshot entries resolved this session: full states, deltas, and deltas dropped because
+    /// their baseline was unknown (zero unless the server breaks the protocol).
+    pub fn snapshot_stats(&self) -> HistoryStats {
+        self.history.stats
+    }
+
     pub fn my_entity(&self) -> Option<NetId> {
         self.my_entity
     }
@@ -197,6 +230,14 @@ impl ClientSession {
 
     pub fn weather(&self) -> Option<u32> {
         self.weather
+    }
+
+    /// Ends a session that has not joined, with `why` (the secure channel failed under it).
+    pub fn abort(&mut self, why: String) {
+        if self.phase == Phase::Connecting {
+            self.log.push(format!("disconnected: {why}"));
+            self.phase = Phase::Disconnected { why };
+        }
     }
 
     /// Log lines produced since the last call (joins, refusals, unsupported capabilities).
@@ -249,6 +290,7 @@ impl ClientSession {
             }
             (Phase::Connecting, Message::Welcome { player, .. }) => {
                 self.conn = Connection::new(p.header.session);
+                self.history = SnapshotHistory::new();
                 self.phase = Phase::Joined { player: *player };
                 self.log.push(format!("joined as player {}", player.0));
             }
@@ -264,6 +306,7 @@ impl ClientSession {
             _ => {}
         }
         self.last_heard_us = Some(now_us);
+        let seq = p.header.seq;
         let Some(rx) = self.conn.receive(p) else { return };
         for ev in rx.events {
             match Event::decode(&ev) {
@@ -273,11 +316,15 @@ impl ClientSession {
         }
         match rx.msg {
             Message::Pong { t0, t1 } => self.clock.add(t0, t1, now_us),
+            // The server measures our round trip: answer on the next poll.
+            Message::Ping { t0 } => self.pong_owed = Some(t0),
             Message::Snapshot { server_time_us, entries } => {
-                for e in entries {
-                    if let Some(r) = self.entities.get_mut(&e.id) {
-                        let t = server_time_us.saturating_sub(e.age_ms as u64 * 1000);
-                        r.interp.push(t, e.state);
+                // Every accepted snapshot goes through the history, also for entities not
+                // spawned here: the server may use any of them as a baseline later.
+                for (id, age_ms, state) in self.history.resolve(seq, &entries) {
+                    if let Some(r) = self.entities.get_mut(&id) {
+                        let t = server_time_us.saturating_sub(age_ms as u64 * 1000);
+                        r.interp.push(t, state);
                     }
                 }
             }
@@ -288,9 +335,11 @@ impl ClientSession {
 
     fn restart_session(&mut self, session: u32, player: PlayerId) {
         self.conn = Connection::new(session);
+        self.history = SnapshotHistory::new();
         self.phase = Phase::Joined { player };
         self.my_entity = None;
         self.players.clear();
+        self.pings.clear();
         // The new session respawns what is in our interest; drop the old representations.
         let handles: Vec<GameHandle> = self.entities.values().filter_map(|e| e.handle).collect();
         self.pending_destroy.extend(handles);
@@ -306,6 +355,14 @@ impl ClientSession {
             }
             Event::PlayerLeft { id, .. } => {
                 self.players.remove(&id);
+                self.pings.remove(&id);
+            }
+            Event::PlayerPings { entries } => {
+                for (id, ms) in entries {
+                    if self.players.contains_key(&id) {
+                        self.pings.insert(id, ms);
+                    }
+                }
             }
             Event::EntitySpawn { id, kind, model, owner, world, state } => {
                 if kind == EntityKind::Player && me.is_some() && owner == Owner::Player(me.unwrap()) {
@@ -418,6 +475,10 @@ impl ClientSession {
         }
 
         let mut sent_something = false;
+        if let Some(t0) = self.pong_owed.take() {
+            self.push(&mut out, Message::Pong { t0, t1: now_us });
+            sent_something = true;
+        }
         if self.last_ping_us.is_none_or(|t| now_us.saturating_sub(t) >= PING_EVERY_US) {
             self.last_ping_us = Some(now_us);
             self.push(&mut out, Message::Ping { t0: now_us });
@@ -458,6 +519,22 @@ impl ClientSession {
             }
         }
         out
+    }
+
+    /// Every player on the server, by id, with names and pings: what a scoreboard shows. Empty
+    /// before joining.
+    pub fn scoreboard(&self) -> Vec<ScoreRow> {
+        let Some(me) = self.joined() else { return Vec::new() };
+        let own = self.rtt_us().map(|us| ((us + 500) / 1000).min(u16::MAX as u64) as u16);
+        self.players
+            .iter()
+            .map(|(id, name)| ScoreRow {
+                id: *id,
+                name: name.clone(),
+                ping_ms: if *id == me { own.or(self.pings.get(id).copied()) } else { self.pings.get(id).copied() },
+                me: *id == me,
+            })
+            .collect()
     }
 
     /// Chat lines received since the last call, oldest first.

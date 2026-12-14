@@ -100,6 +100,17 @@ pub struct ServerSection {
     pub tick_rate: u8,
     /// The ban list, relative to the config file; written when bans change.
     pub bans: String,
+    /// The allowlist, relative to the config file; empty turns it off. When on, only names on it
+    /// may join. Written when it changes at the console.
+    pub allowlist: String,
+    /// Sent to each joining player as server chat lines, one per line of text; empty sends none.
+    pub motd: String,
+    /// A file the log is appended to besides stderr, relative to the config file; empty: stderr
+    /// only.
+    pub log_file: String,
+    /// The server's secret key for the secure channel, relative to the config file. Made on the
+    /// first start; clients pin or remember its public half.
+    pub key: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -117,11 +128,17 @@ pub struct NetworkSection {
     pub max_packets_per_second: u32,
     /// Hello packets accepted per second from all unknown addresses together.
     pub max_hellos_per_second: u32,
+    /// Secure-channel handshakes answered per second from everyone together.
+    pub max_handshakes_per_second: u32,
     /// Outgoing snapshot bytes per client per second; nearest entities go first.
     pub max_send_bytes_per_second: u32,
     /// Entities within this distance of a player's character are replicated to it, metres.
     pub interest_radius: f64,
     pub max_visible_entities: usize,
+    /// Players joined at once from one IP address; 0 is no limit.
+    pub max_players_per_address: u16,
+    /// How often every player is sent everyone's ping (wire event 16), milliseconds; 0 never.
+    pub pings_every_ms: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -149,8 +166,14 @@ pub struct CombatSection {
     pub max_range: f64,
     /// Most damage one hit may claim.
     pub max_damage_per_hit: u16,
-    /// Hits accepted per second from one player (a burst of this many is allowed).
+    /// Hit allowance refilled per second for each player.
     pub max_hits_per_second: u32,
+    /// Most hits a player can report in a burst. 0 uses max_hits_per_second.
+    pub hit_burst: u32,
+    /// How long an accepted hit can be credited for a subsequent death. 0 disables credit.
+    pub hit_credit_ms: u32,
+    /// Health points gained per second before a report is flagged. 0 disables the observation.
+    pub max_health_gain_per_second: u16,
 }
 
 /// Server scripts (Luau resources, `docs/scripting.md`).
@@ -177,7 +200,15 @@ impl Default for ResourcesSection {
 
 impl Default for CombatSection {
     fn default() -> Self {
-        Self { pvp: true, max_range: 300.0, max_damage_per_hit: 200, max_hits_per_second: 20 }
+        Self {
+            pvp: true,
+            max_range: 300.0,
+            max_damage_per_hit: 200,
+            max_hits_per_second: 20,
+            hit_burst: 0,
+            hit_credit_ms: 5000,
+            max_health_gain_per_second: 0,
+        }
     }
 }
 
@@ -190,6 +221,10 @@ impl Default for ServerSection {
             password: String::new(),
             tick_rate: 20,
             bans: "bans.toml".into(),
+            allowlist: String::new(),
+            motd: String::new(),
+            log_file: String::new(),
+            key: "server.key".into(),
         }
     }
 }
@@ -206,9 +241,12 @@ impl Default for NetworkSection {
             timeout_ms: 10_000,
             max_packets_per_second: 120,
             max_hellos_per_second: 50,
+            max_handshakes_per_second: 50,
             max_send_bytes_per_second: 64 * 1024,
             interest_radius: 300.0,
             max_visible_entities: 128,
+            max_players_per_address: 4,
+            pings_every_ms: 2000,
         }
     }
 }
@@ -252,7 +290,13 @@ impl Config {
         if !(self.network.interest_radius.is_finite() && self.network.interest_radius > 0.0) {
             return Err("network.interest_radius must be positive".into());
         }
-        if self.network.max_packets_per_second == 0 || self.network.max_hellos_per_second == 0 {
+        if self.network.pings_every_ms != 0 && self.network.pings_every_ms < 500 {
+            return Err("network.pings_every_ms must be 0 (never) or at least 500".into());
+        }
+        if self.network.max_packets_per_second == 0
+            || self.network.max_hellos_per_second == 0
+            || self.network.max_handshakes_per_second == 0
+        {
             return Err("network packet limits must be positive".into());
         }
         if self.network.max_send_bytes_per_second < vicemp_protocol::MAX_PACKET as u32 {
@@ -263,6 +307,12 @@ impl Config {
         }
         if self.combat.max_damage_per_hit == 0 || self.combat.max_hits_per_second == 0 {
             return Err("combat.max_damage_per_hit and combat.max_hits_per_second must be positive".into());
+        }
+        if self.combat.hit_burst > self.combat.max_hits_per_second {
+            return Err("combat.hit_burst must be at most combat.max_hits_per_second".into());
+        }
+        if self.combat.max_health_gain_per_second > vicemp_protocol::MAX_HEALTH {
+            return Err("combat.max_health_gain_per_second must be at most the wire health limit".into());
         }
         if !(1..=4096).contains(&self.resources.memory_mb) || !(1..=10_000).contains(&self.resources.call_budget_ms) {
             return Err("resources.memory_mb must be 1..=4096 and resources.call_budget_ms 1..=10000".into());
@@ -276,9 +326,33 @@ impl Config {
         if self.spawn.points.iter().flatten().any(|v| !v.is_finite() || v.abs() > vicemp_protocol::MAX_COORD) {
             return Err("spawn.points must be finite positions within the map's range".into());
         }
+        for (key, path) in [("server.allowlist", &self.server.allowlist), ("server.log_file", &self.server.log_file)] {
+            if !path.is_empty() && !inside_server_folder(path) {
+                return Err(format!("{key} {path:?} must be a relative path inside the server folder (no .., no drive)"));
+            }
+        }
+        for line in self.motd_lines() {
+            if line.len() > vicemp_protocol::MAX_CHAT || line.chars().any(char::is_control) {
+                return Err(format!(
+                    "server.motd: each line must be at most {} bytes with no control characters",
+                    vicemp_protocol::MAX_CHAT
+                ));
+            }
+        }
+        if self.motd_lines().count() > MAX_MOTD_LINES {
+            return Err(format!("server.motd: at most {MAX_MOTD_LINES} lines"));
+        }
+        if self.server.key.trim().is_empty() {
+            return Err("server.key must name the key file".into());
+        }
         self.start_minutes()?;
         self.weather()?;
         Ok(())
+    }
+
+    /// The non-blank lines of `server.motd`, trimmed.
+    pub fn motd_lines(&self) -> impl Iterator<Item = &str> {
+        self.server.motd.lines().map(str::trim).filter(|l| !l.is_empty())
     }
 
     /// The weather hash to send, 0 for none.
@@ -297,9 +371,31 @@ impl Config {
         Ok(h * 60 + m)
     }
 
+    /// Bounds for the secure channel's handshake and session state (`vicemp_secure::Limits`).
+    pub fn secure_limits(&self) -> vicemp_secure::Limits {
+        let timeout_us = self.network.timeout_ms * 1000;
+        vicemp_secure::Limits {
+            handshakes_per_second: self.network.max_handshakes_per_second,
+            // Every player, plus as many again joining or being refused at once.
+            max_sessions: usize::from(self.server.max_players) * 2 + 32,
+            max_unconfirmed: 256,
+            idle_timeout_us: timeout_us,
+            unconfirmed_timeout_us: 5_000_000,
+        }
+    }
+
     pub fn required_build(&self) -> Option<[u8; 8]> {
         vicemp_protocol::parse_build_id(&self.game.required_build)
     }
+}
+
+/// Most lines `server.motd` may have (each is one reliable event per joining player).
+pub const MAX_MOTD_LINES: usize = 20;
+
+/// A relative path with no `..`, root, drive or `:`, judged the same on every platform (both `/`
+/// and `\` separate), so files the server writes stay in its folder.
+fn inside_server_folder(path: &str) -> bool {
+    !path.starts_with(['/', '\\']) && !path.contains(':') && path.split(['/', '\\']).all(|part| part != "..")
 }
 
 /// `world.weather` as the hash the game takes: empty is 0 (leave the game's weather), `0x...` is
@@ -398,7 +494,11 @@ mod tests {
     fn example_file_parses() {
         let cfg = Config::parse(include_str!("../../../server/server.toml")).unwrap();
         assert_eq!(cfg.server.tick_rate, 20);
+        assert_eq!(cfg.network, NetworkSection::default());
         assert_eq!(cfg.start_minutes().unwrap(), 12 * 60);
+        assert_eq!(cfg.server.key, "server.key");
+        assert_eq!(cfg.network.max_handshakes_per_second, 50);
+        assert_eq!(cfg.combat, CombatSection::default());
     }
 
     #[test]
@@ -413,7 +513,44 @@ mod tests {
         assert!(Config::parse("[game]\nrequired_build = \"abc\"").is_err());
         assert!(Config::parse("[world]\ntime = \"25:00\"").is_err());
         assert!(Config::parse("[combat]\nmax_range = 0").is_err());
+        assert!(Config::parse("[combat]\nmax_hits_per_second = 2\nhit_burst = 3").is_err());
+        assert!(Config::parse("[combat]\nmax_health_gain_per_second = 10001").is_err());
         assert!(Config::parse("[world]\nweather = \"not a name\"").is_err());
+        assert!(Config::parse("[network]\npings_every_ms = 100").is_err());
+        assert_eq!(Config::parse("[network]\npings_every_ms = 0").unwrap().network.pings_every_ms, 0);
         assert!(Config::parse("[game]\nrequired_build = \"\"").unwrap().required_build().is_none());
+        assert!(Config::parse("[network]\nmax_handshakes_per_second = 0").is_err());
+        assert!(Config::parse("[server]\nkey = \" \"").is_err());
+    }
+
+    #[test]
+    fn operator_keys_are_checked() {
+        let d = Config::default();
+        assert_eq!(d.network.max_players_per_address, 4);
+        assert!(d.server.allowlist.is_empty() && d.server.motd.is_empty() && d.server.log_file.is_empty());
+        let ok = Config::parse(
+            "[server]\nallowlist = \"allowlist.toml\"\nlog_file = \"logs/server.log\"\nmotd = \"\"\"\nWelcome!\n\n  Be nice.  \n\"\"\"\n[network]\nmax_players_per_address = 0",
+        )
+        .unwrap();
+        assert_eq!(ok.motd_lines().collect::<Vec<_>>(), ["Welcome!", "Be nice."], "blank lines dropped, trimmed");
+        assert_eq!(ok.network.max_players_per_address, 0, "0 is no limit");
+        for bad in [
+            "[server]\nallowlist = \"../allow.toml\"",
+            "[server]\nallowlist = \"/etc/allow.toml\"",
+            "[server]\nlog_file = \"C:/logs/server.log\"",
+            "[server]\nlog_file = \"\\\\\\\\host\\\\share\\\\server.log\"",
+            "[server]\nlog_file = \"logs/../../server.log\"",
+            "[server]\nlog_file = \"logs\\\\..\\\\..\\\\server.log\"",
+            "[network]\nmax_players_per_address = -1",
+            "[server]\nmotd = \"tab\\there\"",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+        let long = format!("[server]\nmotd = \"{}\"", "x".repeat(vicemp_protocol::MAX_CHAT + 1));
+        assert!(Config::parse(&long).is_err(), "a line longer than a chat line");
+        let fits = format!("[server]\nmotd = \"{}\"", "x".repeat(vicemp_protocol::MAX_CHAT));
+        assert!(Config::parse(&fits).is_ok());
+        let many = format!("[server]\nmotd = \"{}\"", "line\\n".repeat(MAX_MOTD_LINES + 1));
+        assert!(Config::parse(&many).is_err(), "too many lines");
     }
 }

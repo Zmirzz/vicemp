@@ -34,6 +34,14 @@ impl TokenBucket {
             false
         }
     }
+
+    /// Takes whatever is available, up to `cost`. Returns whether it covered the full cost.
+    pub fn take_up_to(&mut self, now_us: u64, cost: f64) -> bool {
+        self.refill(now_us);
+        let covered = self.tokens >= cost;
+        self.tokens = (self.tokens - cost).max(0.0);
+        covered
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
-//! Server-browser queries (wire spec: Query and Info) against the real server, with simulated
-//! clients joined. Network and server results only.
+//! Server-browser queries (wire spec: Query and Info) against the real server, through its secure
+//! channel (Query and Info stay in the clear), with simulated clients joined. Network and server
+//! results only.
 
 use std::net::SocketAddr;
 
@@ -16,8 +17,7 @@ fn browser() -> SocketAddr {
 
 fn ask(sim: &mut Sim, token: u32) -> Option<(u16, ServerInfo)> {
     let q = Packet::new(Message::Query { token }).encode().unwrap();
-    let now = sim.now_us;
-    let out = sim.server.handle(browser(), &q, now);
+    let out = sim.deliver(browser(), &q);
     assert!(out.len() <= 1);
     out.into_iter().next().map(|(to, bytes)| {
         assert_eq!(to, browser());
@@ -56,8 +56,7 @@ fn a_query_from_another_protocol_version_is_answered() {
     let mut sim = Sim::new(Sim::test_config());
     let mut q = Packet::new(Message::Query { token: 3 }).encode().unwrap();
     q[4] = 200; // protocol 200
-    let now = sim.now_us;
-    let out = sim.server.handle(browser(), &q, now);
+    let out = sim.deliver(browser(), &q);
     let (proto, info) = decode_info_any_version(&out[0].1).unwrap();
     assert_eq!((proto, info.token), (vicemp_protocol::PROTOCOL_VERSION, 3));
 }
@@ -103,9 +102,8 @@ fn player_names_can_be_kept_private_and_long_lists_are_cut() {
 fn a_short_or_dirty_query_gets_nothing() {
     let mut sim = Sim::new(Sim::test_config());
     let q = Packet::new(Message::Query { token: 1 }).encode().unwrap();
-    let now = sim.now_us;
-    assert!(sim.server.handle(browser(), &q[..QUERY_LEN - 4], now).is_empty());
+    assert!(sim.deliver(browser(), &q[..QUERY_LEN - 4]).is_empty());
     let mut dirty = q.clone();
     dirty[100] = 0xFF;
-    assert!(sim.server.handle(browser(), &dirty, now).is_empty());
+    assert!(sim.deliver(browser(), &dirty).is_empty());
 }

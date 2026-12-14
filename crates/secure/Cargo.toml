@@ -1,0 +1,18 @@
+[package]
+name = "vicemp-secure"
+description = "ViceMP secure channel (sans-IO): Noise NX handshake, authenticated encryption, replay window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vicemp-protocol.workspace = true
+vicemp-transport.workspace = true
+snow.workspace = true
+curve25519-dalek.workspace = true
+getrandom.workspace = true
+
+[lints]
+workspace = true

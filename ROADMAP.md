@@ -97,8 +97,17 @@ Client scripts only sandboxed, never native.
       server messages; bans (`bans.toml`), `playerConnecting` refusals, worlds (`setWorld`),
       spawn points, `vicemp.store` key-value storage. Tested with the real server and simulated
       players
+- [x] Resource exports (`vicemp.export` / `vicemp.call`, plain data, depth and time limits),
+      `vicemp.json`, `vicemp.server` / `vicemp.resource` / `vicemp.resources`, per-resource
+      `[config]`, `resourceStart` / `resourceStop` events, a 50 ms floor on `setInterval`. Tested
+      with the real server and simulated players; no wire change
 - [ ] Chat box in the game: built on ScriptHook VI's `UI_DRAW_TEXT` / `UI_DRAW_RECT` draw list,
       keyboard callback and `input_block` (with `notify` as a fallback); not run yet
+- [x] Player pings (protocol 4 event 16; server Ping/Pong, smoothed): console `players`, scripts'
+      `ping`, sent to every client every `network.pings_every_ms`. Tested with the real server and
+      simulated players
+- [ ] Scoreboard in the game (hold Tab): names, ids and pings on the same draw list as the chat
+      box; layout unit-tested, not run yet
 - [ ] Client scripts (sandboxed, never native)
 
 ## Phase 4: hardening
@@ -115,9 +124,23 @@ protocol; Ctrl+C handling; long-run soak tests.
       network leave no server state behind
 - [x] Movement over time (`[movement]`: speed allowance per player, log / ignore / kick,
       `playerTooFast` for scripts); the game's real top speeds are not measured yet
-- [ ] Other plausibility over time (health, hit timing)
-- [ ] Delta compression
-- [ ] Encryption and authenticated sessions
+- [x] Operator tools: allowlist (`server.allowlist`, refuse reason 10), players per address
+      (`network.max_players_per_address`, refuse reason 11), message of the day, `status` (uptime,
+      players, entities, worlds, traffic and tick times over the last metrics window), `help`,
+      `restart <resource>`, an optional log file (`server.log_file`). Tested with the real server
+      and simulated players; the log file and allowlist file are unit-tested, not run as a service
+- [x] Combat timing (`[combat]`): a configurable per-attacker hit burst, expiring death
+      credit, and opt-in logging for rapid health gains. Thresholds have no in-game calibration.
+- [x] Delta compression: snapshot entries quantised (1 mm, 1/32 m/s, 32-bit "smallest three"
+      rotation) and sent as deltas from the newest state the player acknowledged, full state
+      when there is none (protocol 4, kind 6). In a simulated run of 20 moving players an entry
+      averages 15.9 bytes instead of 60; clients converge with 20% loss. Simulated network only
+- [x] Encryption and authenticated sessions: `Noise_NX_25519_ChaChaPoly_BLAKE2s` (`crates/secure`,
+      wire kinds 13-15), server key made on first start, clients pin it or trust on first use
+      (remembered in `portable\known_servers.txt`), replay window, bounded and rate-limited
+      handshakes. Tested with the real server, real client sessions, the bot and the plugin's
+      session code over loopback and the simulated network; the plugin's channel has not run in
+      the game yet
 
 ## Later, only when the above holds
 

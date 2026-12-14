@@ -5,14 +5,16 @@
 //! sockets are assumed to be unfiltered (RESEARCH.md §3.3). Probing a server at a non-loopback
 //! address of this PC tests exactly that, without a second machine.
 //!
-//! The probe joins (Hello), logs the server's answer (Welcome, Challenge or Refuse), and leaves
-//! (Bye). It touches no game memory and runs on the plugin's own thread, only when the test
-//! launcher asks for it (`VICEMP_PROBE`).
+//! The probe makes the secure channel's handshake, joins (Hello), logs the server's answer
+//! (Welcome, Challenge or Refuse), and leaves (Bye). It takes any server key (it only tests
+//! reachability; nothing it sends is secret) and remembers none. It touches no game memory and
+//! runs on the plugin's own thread, only when the test launcher asks for it (`VICEMP_PROBE`).
 
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 use vicemp_protocol::{Message, Packet, decode_refuse_any_version};
+use vicemp_secure::{ClientChannel, ClientRx};
 use vicemp_transport::Connection;
 
 /// How long to keep asking before giving up.
@@ -47,15 +49,26 @@ pub fn probe(server: &str, name: &str, game_build: [u8; 8], timeout: Duration) -
         Packet::new(Message::Hello { client_version: client_version(), name: name.into(), game_build, password_proof: [0; 32] })
             .encode()
             .map_err(|e| format!("cannot encode Hello: {e:?}"))?;
+    let mut channel = ClientChannel::new(None);
 
     let start = Instant::now();
     let mut last_send: Option<Instant> = None;
     let mut buf = [0u8; 2048];
     let mut send_errors = Vec::new();
     while start.elapsed() < timeout {
-        if last_send.is_none_or(|t| t.elapsed() >= RESEND) {
+        if let Some(why) = channel.failure() {
+            return Err(format!("secure channel: {why}"));
+        }
+        let now_us = start.elapsed().as_micros() as u64;
+        // The handshake resends itself; once the channel is up, Hello is resent until answered.
+        let due = if channel.is_established() {
+            last_send.is_none_or(|t| t.elapsed() >= RESEND).then(|| channel.seal(&hello)).flatten()
+        } else {
+            channel.poll(now_us)
+        };
+        if let Some(d) = due {
             last_send = Some(Instant::now());
-            if let Err(e) = sock.send_to(&hello, addr) {
+            if let Err(e) = sock.send_to(&d, addr) {
                 send_errors.push(e.to_string());
             }
         }
@@ -69,12 +82,27 @@ pub fn probe(server: &str, name: &str, game_build: [u8; 8], timeout: Duration) -
         if from != addr {
             continue;
         }
-        let data = &buf[..n];
-        match Packet::decode(data) {
-            Ok(p) => match p.msg {
+        let data = match channel.receive(&buf[..n]) {
+            ClientRx::Packet(p) => p,
+            ClientRx::Refuse(p) => {
+                if let Some((_, reason, text)) = decode_refuse_any_version(&p) {
+                    return Ok((addr, Outcome::Refused { reason, text }));
+                }
+                continue;
+            }
+            ClientRx::Established => {
+                last_send = None; // send Hello at once
+                continue;
+            }
+            ClientRx::Failed | ClientRx::None => continue,
+        };
+        if let Ok(p) = Packet::decode(&data) {
+            match p.msg {
                 Message::Welcome { player, max_players, .. } => {
                     let session = p.header.session;
-                    if let Ok(bye) = Connection::new(session).build(Message::Bye { reason: 1 }).encode() {
+                    if let Some(bye) =
+                        Connection::new(session).build(Message::Bye { reason: 1 }).encode().ok().and_then(|b| channel.seal(&b))
+                    {
                         let _ = sock.send_to(&bye, addr);
                     }
                     return Ok((addr, Outcome::Joined { player: player.0, session, max_players }));
@@ -82,11 +110,6 @@ pub fn probe(server: &str, name: &str, game_build: [u8; 8], timeout: Duration) -
                 Message::Challenge { .. } => return Ok((addr, Outcome::PasswordRequired)),
                 Message::Refuse { reason, text } => return Ok((addr, Outcome::Refused { reason: reason as u8, text })),
                 _ => continue,
-            },
-            Err(_) => {
-                if let Some((_, reason, text)) = decode_refuse_any_version(data) {
-                    return Ok((addr, Outcome::Refused { reason, text }));
-                }
             }
         }
     }
@@ -111,17 +134,19 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
         let t = std::thread::spawn(move || {
+            let mut secure =
+                vicemp_secure::ServerEndpoint::new(vicemp_secure::ServerKey::generate().unwrap(), cfg.secure_limits());
             let mut server = vicemp_server::Server::new(cfg).unwrap();
             let start = Instant::now();
             let mut buf = [0u8; 2048];
             while !s.load(Ordering::Relaxed) {
                 let now = start.elapsed().as_micros() as u64;
                 if let Ok((n, from)) = sock.recv_from(&mut buf) {
-                    for (to, b) in server.handle(from, &buf[..n], now) {
+                    for (to, b) in secure.receive(from, &buf[..n], now, |p| server.handle(from, p, now)) {
                         let _ = sock.send_to(&b, to);
                     }
                 }
-                for (to, b) in server.tick(now) {
+                for (to, b) in secure.seal(server.tick(now)) {
                     let _ = sock.send_to(&b, to);
                 }
             }

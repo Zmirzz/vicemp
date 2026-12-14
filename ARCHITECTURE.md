@@ -26,12 +26,13 @@ written; **[open]** not decided.
 
 ```
                      ┌──────────── dedicated server (apps/server) ─────────────┐
-                     │ main.rs: UdpSocket loop, config, stdin, metrics          │
+                     │ main.rs: UdpSocket loop, config, key, stdin, metrics     │
+                     │ secure::ServerEndpoint: handshakes, seal / open          │
                      │ lib.rs : Server (sans-IO)                                │
                      │   sessions ─ handshake ─ rate limits ─ timeouts          │
                      │   entities::Registry ─ InterestGrid ─ snapshots          │
                      └───────────────▲───────────────────────────┬─────────────┘
-                                     │ UDP, protocol v1          │
+                                     │ UDP v3, sealed (Noise NX) │
 ┌────────────────────────────────────┴───────────────────────────▼─────────────┐
 │ client plugin vicemp.dll (apps/client), a ScriptHook VI plugin (D10)         │
 │  network thread: client-core::ClientSession (sans-IO) + UdpSocket  [designed]│
@@ -44,6 +45,7 @@ written; **[open]** not decided.
 |-------|------|--------|
 | `crates/protocol` | Wire types, codec, packet framing, events, validation | built |
 | `crates/transport` | Connection (acks, reliable ordered events), clock sync, interpolation, token bucket | built (ported) |
+| `crates/secure` | Secure channel (sans-IO): Noise NX handshake, sealing, replay window, server key; wraps the server core and the client session | built; not yet run in the game |
 | `crates/entities` | Entity registry, ownership, orphan migration, interest grid | built |
 | `crates/game-api` | `GameApi` trait, capabilities, known builds, game-thread job queue | built |
 | `crates/game-api-mock` | **Test-only** fake game | built |
@@ -98,9 +100,10 @@ on an incomplete adapter joins, receives state and keeps working with whatever t
 ## 6. Replication
 
 - Reliable ordered events: joins, leaves, spawns, despawns, ownership, time, weather.
-- Unreliable snapshots: newest state of each visible entity, nearest first, within a per-player
-  byte budget (`max_send_bytes_per_second`). Far entities can starve when the budget is tight;
-  priority accumulation is ROADMAP Phase 4.
+- Unreliable snapshots: newest state of each visible entity, by accumulated priority (nearer
+  gains faster, sending resets it), within a per-player byte budget (`max_send_bytes_per_second`).
+  Entries are quantised and, where the player acknowledged an earlier state of the entity, sent
+  as a delta from it (`protocol::snapshot`, `transport::delta`; wire spec "Snapshot entries").
 - Interest: a uniform grid; an entity is visible within `interest_radius` in the same world, up
   to `max_visible_entities`. Leaving range despawns it for that client.
 - Clients interpolate remote entities ~100 ms behind using the clock offset from Ping/Pong
@@ -110,7 +113,8 @@ on an incomplete adapter joins, receives state and keeps working with whatever t
 
 - Configuration: `server/server.toml` (every key optional, unknown keys refused).
 - Logging: `tracing`, `RUST_LOG` filter. A metrics line every 30 s (packets and bytes in/out,
-  malformed, rate-limited, rejected updates, refusals, joins, leaves).
+  malformed, rate-limited, rejected updates, refusals, joins, leaves; secure sessions, handshakes,
+rejected and replayed sealed datagrams).
 - Shutdown: `quit`/`exit` on stdin sends Bye to every player. EOF on stdin does not stop the
   server, so it can run detached. There is no Ctrl+C handler yet: Ctrl+C ends the process and
   clients notice by timeout.
@@ -119,4 +123,5 @@ on an incomplete adapter joins, receives state and keeps working with whatever t
 ## 8. What is deliberately absent
 
 Launcher, master server, resources/scripting, voice, chat UI, vehicles/weapons sync, any
-gameplay system, encryption. Each has a ROADMAP entry or a SECURITY.md note.
+gameplay system, client authentication (there are no accounts). Each has a ROADMAP entry or a
+SECURITY.md note.

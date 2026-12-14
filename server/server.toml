@@ -5,11 +5,30 @@
 name = "ViceMP Server"
 bind = "0.0.0.0:7788"
 max_players = 32
-# Empty: anyone may join. Set one to require it (proved with a salted SHA-256, never sent).
+# Empty: anyone may join. Set one to require it (proved with a salted SHA-256 inside the
+# encrypted channel; the password itself is never sent).
 password = ""
 tick_rate = 20
 # The ban list (console: ban, unban, bans), relative to this file. Written when bans change.
 bans = "bans.toml"
+# An allowlist, relative to this file: when set, only names on it may join (others are refused
+# with NotAllowed). Console: allow <name>, disallow <name>, allowlist; written when it changes.
+# The file holds names = ["Alice", "Bob"]; a missing file is an empty list (nobody may join) and
+# a broken one stops the server. Empty: off, anyone not banned may join.
+allowlist = ""
+# Message of the day: sent to each joining player as server chat lines, one per line (blank
+# lines are skipped; at most 20 lines of at most 200 bytes each). Use a """...""" string for
+# several lines. Empty: none.
+motd = ""
+# A file the server log is appended to besides stderr, relative to this file and inside the
+# server folder (e.g. "logs/server.log"; the folder is created). Empty: stderr only.
+log_file = ""
+
+# The server's secret key for the encrypted channel, relative to this file. Made on the first
+# start if missing; its public half is printed at startup ("server key ..."). Players can pin
+# that public key; clients that joined before remember it and refuse a server that has another.
+# Keep the file secret and back it up: a new key makes every client that knew the old one refuse.
+key = "server.key"
 
 [game]
 # The game build every client must run (first 16 hex digits of the original executable's
@@ -20,9 +39,21 @@ required_build = "b99f876b74d4a77f"
 timeout_ms = 10000
 max_packets_per_second = 120
 max_hellos_per_second = 50
+# Encrypted-channel handshakes answered per second from everyone together (each costs the
+# server two X25519 operations; replies are never larger than the request).
+max_handshakes_per_second = 50
+# Snapshot bytes a second per player. An entity update takes about 16 bytes as a delta from
+# what the player acknowledged, at most 33 in full, plus 29 bytes a datagram (16 updates each).
 max_send_bytes_per_second = 65536
 interest_radius = 300.0
 max_visible_entities = 128
+# Players joined at once from one IP address (several players behind one home router count
+# together); more are refused with TooManyFromAddress. 0: no limit.
+max_players_per_address = 4
+# Every player is sent everyone's ping (round trip in ms, from the server's Ping/Pong each second)
+# this often, for the scoreboard; 0 never sends it. Console `players` and scripts' `ping` work
+# either way.
+pings_every_ms = 2000
 
 [world]
 time = "12:00"
@@ -40,10 +71,18 @@ pvp = true
 max_range = 300.0
 max_damage_per_hit = 200
 max_hits_per_second = 20
+# Allowance cap for grouped hits. 0 uses max_hits_per_second.
+hit_burst = 0
+# A recent accepted hit may be credited on death for this many milliseconds. 0 disables credit.
+hit_credit_ms = 5000
+# Unusually fast health gains are counted and logged at debug level. 0 disables this check.
+# The allowance holds one second's worth of health points. Reports are still accepted.
+max_health_gain_per_second = 0
 
 [resources]
 # Server scripts: one folder per resource under `dir` (relative to this file), each with a
 # resource.toml and a Luau script. See docs/scripting.md. Scripts run only on the server.
+# A resource's own settings go in an optional [config] table in its resource.toml (vicemp.config).
 dir = "resources"
 start = []
 memory_mb = 64

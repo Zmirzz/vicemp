@@ -81,8 +81,10 @@ fn other_protocol_version_is_refused_readably() {
     let mut sim = Sim::new(Sim::test_config());
     let hello = Message::Hello { client_version: [0, 1, 0], name: "Old".into(), game_build: [0; 8], password_proof: [0; 32] };
     let mut bytes = Packet::new(hello).encode().unwrap();
-    bytes[4] = 0; // protocol 0
-    let out = sim.server.handle("10.9.9.9:1".parse().unwrap(), &bytes, 1);
+    bytes[4..6].copy_from_slice(&3u16.to_le_bytes()); // previous protocol
+    // Through the secure channel, as a datagram from an old client would arrive: answered in the
+    // clear with the frozen frame.
+    let out = sim.deliver("10.9.9.9:1".parse().unwrap(), &bytes);
     assert_eq!(out.len(), 1);
     let (proto, reason, _) = vicemp_protocol::decode_refuse_any_version(&out[0].1).unwrap();
     assert_eq!((proto, reason), (vicemp_protocol::PROTOCOL_VERSION, RefuseReason::ProtocolMismatch as u8));
@@ -215,11 +217,11 @@ fn garbage_never_breaks_the_server() {
             bytes[4..6].copy_from_slice(&1u16.to_le_bytes());
         }
         let from = if i % 3 == 0 { known } else { format!("10.1.{}.{}:9", i % 200, i % 250).parse().unwrap() };
-        let _ = sim.server.handle(from, &bytes, sim.now_us);
+        let _ = sim.deliver(from, &bytes);
     }
     sim.run_for(2 * S);
     assert_eq!(sim.server.player_count(), 2);
-    assert!(sim.server.metrics.malformed > 0);
+    assert!(sim.secure.metrics.malformed > 0);
 }
 
 /// Phase 2's 15-minute stability criterion, run here against simulated clients on a lossy

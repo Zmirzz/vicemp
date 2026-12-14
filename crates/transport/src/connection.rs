@@ -69,6 +69,9 @@ pub struct Connection {
     queued: VecDeque<Vec<u8>>,
     next_expected_rseq: u16,
     early: BTreeMap<u16, Vec<u8>>,
+    /// Our packets the peer acknowledged since [`Connection::take_acked`] last ran, oldest first,
+    /// at most [`SENT_WINDOW`] (older ones are forgotten).
+    acked: VecDeque<u16>,
     pub stats: Stats,
 }
 
@@ -85,6 +88,7 @@ impl Connection {
             queued: VecDeque::new(),
             next_expected_rseq: 0,
             early: BTreeMap::new(),
+            acked: VecDeque::new(),
             stats: Stats::default(),
         }
     }
@@ -97,6 +101,19 @@ impl Connection {
         self.queued.push_back(encoded);
         self.fill_in_flight();
         Ok(())
+    }
+
+    /// The sequence number the next [`Connection::build`] will give its packet, so a sender can
+    /// refer to it inside the body (snapshot deltas name their baseline by packet distance).
+    pub fn next_seq(&self) -> u16 {
+        self.next_seq
+    }
+
+    /// Sequence numbers of our packets the peer acknowledged since the last call, each once,
+    /// oldest acknowledgement first. Kept for at most the last 256 acknowledgements, so a caller
+    /// that never asks loses nothing but memory it never grows.
+    pub fn take_acked(&mut self) -> Vec<u16> {
+        self.acked.drain(..).collect()
     }
 
     /// True once any packet from the peer has been taken in.
@@ -222,6 +239,10 @@ impl Connection {
             if slot.valid && slot.seq == s {
                 slot.valid = false;
                 self.stats.acked += 1;
+                if self.acked.len() == SENT_WINDOW {
+                    self.acked.pop_front();
+                }
+                self.acked.push_back(s);
                 let acked = &slot.rseqs[..slot.count as usize];
                 self.in_flight.retain(|(r, _)| !acked.contains(r));
             }
@@ -262,6 +283,30 @@ mod tests {
         assert_eq!(reply.header.ack_bits, 0b10, "seq 0 arrived, seq 1 didn't");
         a.receive(reply);
         assert_eq!(a.stats.acked, 2);
+    }
+
+    #[test]
+    fn acknowledged_packets_are_reported_once() {
+        let (mut a, mut b) = (Connection::new(0), Connection::new(0));
+        assert_eq!(a.next_seq(), 0);
+        let p0 = ping(&mut a);
+        let _lost = ping(&mut a);
+        let p2 = ping(&mut a);
+        assert_eq!(a.next_seq(), 3);
+        b.receive(p0);
+        b.receive(p2);
+        let reply = ping(&mut b);
+        a.receive(reply.clone());
+        assert_eq!(a.take_acked(), vec![2, 0]);
+        a.receive(Packet { header: Header { seq: 1, ..reply.header }, ..reply });
+        assert!(a.take_acked().is_empty(), "acknowledged before: not reported again");
+        // A caller that never asks keeps a bounded log.
+        for _ in 0..600 {
+            let p = ping(&mut a);
+            b.receive(p);
+            a.receive(ping(&mut b));
+        }
+        assert_eq!(a.take_acked().len(), SENT_WINDOW);
     }
 
     #[test]

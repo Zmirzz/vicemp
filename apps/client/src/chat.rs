@@ -15,11 +15,16 @@ pub enum Key {
     Down(u32),
     /// The character that key press typed, with the keyboard layout and Shift applied.
     Char(char),
+    /// A key went up: a Windows virtual-key code. ScriptHook VI calls the keyboard callback with
+    /// `is_down` 0 for `WM_KEYUP` / `WM_SYSKEYUP` (`src/core/callbacks.h`, `TranslateKeyMessage`,
+    /// commit 013488cf5df54dd37fa4eea86fb6bb32750ad223).
+    Up(u32),
 }
 
 /// Windows virtual-key codes (`WinUser.h`).
 pub mod vk {
     pub const BACK: u32 = 0x08;
+    pub const TAB: u32 = 0x09;
     pub const RETURN: u32 = 0x0D;
     pub const ESCAPE: u32 = 0x1B;
     pub const T: u32 = 0x54;
@@ -66,7 +71,7 @@ pub struct ChatUi {
 
 /// Text as the box shows it: no control characters, and no `~`, which the game's own HUD text
 /// would read as markup if a later version drew through it.
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control() && *c != '~').collect()
 }
 
@@ -99,6 +104,7 @@ impl ChatUi {
                 let line = line.trim();
                 return (!line.is_empty()).then(|| line.to_string());
             }
+            Key::Up(_) => return None,
             Key::Down(vk::ESCAPE) => self.input = None,
             Key::Down(vk::BACK) => {
                 input.pop();
@@ -206,6 +212,8 @@ mod tests {
             ui.key(Key::Char('é'), true);
         }
         ui.key(Key::Char('\u{7}'), true);
+        ui.key(Key::Up(vk::T), true);
+        assert!(ui.is_open(), "a key going up does nothing");
         let line = ui.key(Key::Down(vk::RETURN), true).unwrap();
         assert!(line.len() <= MAX_INPUT && line.chars().all(|c| c == 'é'));
     }

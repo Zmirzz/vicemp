@@ -20,8 +20,10 @@
 //! thread.
 
 pub mod chat;
+pub mod known_servers;
 pub mod log;
 pub mod probe;
+pub mod scoreboard;
 pub mod session;
 pub mod spawn;
 
@@ -91,11 +93,11 @@ pub fn plugin_main(log: &log::Log) {
     let isolated = match save_isolation(data_dir.as_deref()) {
         Ok(dir) => {
             log.line(&format!("saves isolated: test data folder {}", dir.display()));
-            true
+            Some(dir)
         }
         Err(why) => {
             log.line(&format!("saves NOT isolated ({why}); multiplayer stays off. Use scripts\\vodka-test.cmd"));
-            false
+            None
         }
     };
     let start = Instant::now();
@@ -123,10 +125,10 @@ pub fn plugin_main(log: &log::Log) {
     }
     let caps: Vec<String> = adapter.capabilities().iter().map(|c| format!("{c:?}")).collect();
     log.line(&format!("game adapter capabilities: {}", caps.join(", ")));
-    if !isolated {
+    let Some(isolated) = isolated else {
         log.line("multiplayer session not started: saves are not isolated");
         return;
-    }
+    };
     if let Some(server) = std::env::var("VICEMP_PROBE").ok().filter(|s| !s.trim().is_empty()) {
         run_probe(log, server.trim(), &image.module_name);
     }
@@ -150,7 +152,7 @@ pub fn plugin_main(log: &log::Log) {
             }
             std::thread::scope(|s| {
                 if SESSION_READY.load(std::sync::atomic::Ordering::Acquire) {
-                    start_session_link(log, s, &image.module_name);
+                    start_session_link(log, s, &image.module_name, &isolated);
                 }
                 watch_ticks(log, &SHVI, TICK_REPORT_EVERY, None, reading.then_some(&PLAYER));
             });
@@ -207,14 +209,52 @@ pub fn watch_ticks(log: &log::Log, shared: &Shared, every: Duration, reports: Op
     }
 }
 
+/// The server key a session must see: `VICEMP_SERVER_KEY` when the player pinned one, else the one
+/// remembered for `server` in the portable folder's `known_servers.txt`. Also returns where a new
+/// key is remembered (`None`: not remembered, with the reason logged).
+fn expected_server_key(log: &log::Log, server: &str, isolated: &Path) -> Result<(Option<[u8; 32]>, Option<PathBuf>), String> {
+    let portable = std::env::var_os("VICEMP_PORTABLE").map(PathBuf::from);
+    let known = match known_servers::path(portable.as_deref(), isolated) {
+        Ok(p) => Some(p),
+        Err(why) => {
+            log.line(&format!("session: server keys are not remembered ({why})"));
+            None
+        }
+    };
+    if let Some(pin) = std::env::var("VICEMP_SERVER_KEY").ok().filter(|v| !v.trim().is_empty()) {
+        let key = vicemp_secure::parse_key_hex(&pin).ok_or("VICEMP_SERVER_KEY is not 64 hex digits")?;
+        log.line(&format!("session: server key pinned: {}", vicemp_secure::key_hex(&key)));
+        return Ok((Some(key), None));
+    }
+    let Some(file) = known else { return Ok((None, None)) };
+    match known_servers::read(&file, server)? {
+        Some(key) => {
+            log.line(&format!("session: server key remembered from {}: {}", file.display(), vicemp_secure::key_hex(&key)));
+            Ok((Some(key), None))
+        }
+        None => {
+            log.line(&format!("session: {server} is new; its key will be trusted and remembered in {}", file.display()));
+            Ok((None, Some(file)))
+        }
+    }
+}
+
 /// The session experiment: opens the socket for `VICEMP_SERVER`, hands the fiber its link and runs
 /// the network thread (never the game's).
-fn start_session_link<'s>(log: &'s log::Log, s: &'s std::thread::Scope<'s, '_>, image_name: &str) {
+fn start_session_link<'s>(log: &'s log::Log, s: &'s std::thread::Scope<'s, '_>, image_name: &str, isolated: &Path) {
     let Some(server) = std::env::var("VICEMP_SERVER").ok().filter(|v| !v.trim().is_empty()) else {
         log.line("session: off, VICEMP_SERVER is not set (vodka-test.cmd -Server host:port)");
         return;
     };
-    let (addr, sock) = match session::open(server.trim()) {
+    let server = server.trim().to_string();
+    let (addr, sock) = match session::open(&server) {
+        Ok(v) => v,
+        Err(e) => {
+            log.line(&format!("session: off, {e}"));
+            return;
+        }
+    };
+    let (server_key, remember_in) = match expected_server_key(log, &server, isolated) {
         Ok(v) => v,
         Err(e) => {
             log.line(&format!("session: off, {e}"));
@@ -232,7 +272,8 @@ fn start_session_link<'s>(log: &'s log::Log, s: &'s std::thread::Scope<'s, '_>, 
         .unwrap_or([0; 8]);
     let (to_net, outbound) = std::sync::mpsc::channel();
     let (inbound, from_net) = std::sync::mpsc::channel();
-    if session::LINK.set(session::Link { to_net, from_net: std::sync::Mutex::new(from_net), cfg, server: addr }).is_err() {
+    let link = session::Link { to_net, from_net: std::sync::Mutex::new(from_net), cfg, server: addr, server_key };
+    if session::LINK.set(link).is_err() {
         return;
     }
     log.line(&format!(
@@ -240,7 +281,17 @@ fn start_session_link<'s>(log: &'s log::Log, s: &'s std::thread::Scope<'s, '_>, 
         spawn::MODEL_NAME,
         session::MOVE_EVERY_US / 1000
     ));
-    s.spawn(move || session::run_network(&sock, addr, &outbound, &inbound, &|l| log.line(l)));
+    let on_key = move |key: &[u8; 32]| {
+        let Some(file) = &remember_in else { return };
+        match known_servers::remember(file, &server, key) {
+            Ok(known_servers::Remembered::Added) => {
+                log.line(&format!("session: remembered {server}'s key {} in {}", vicemp_secure::key_hex(key), file.display()))
+            }
+            Ok(known_servers::Remembered::AlreadyKnown) => {}
+            Err(e) => log.line(&format!("session: server key not remembered: {e}")),
+        }
+    };
+    s.spawn(move || session::run_network(&sock, addr, &outbound, &inbound, &|l| log.line(l), &on_key));
 }
 
 /// `VICEMP_PROBE=host:port`: join that server, log its answer, leave (see [`probe`]).
@@ -464,10 +515,16 @@ mod shvi_entry {
 
     /// ScriptHook VI's keyboard callback, on the game window's thread: no natives. Each key down
     /// is queued with the character(s) it types under the current layout and Shift state
-    /// (`ToUnicode` with flag 4: the keyboard state is left as it was).
+    /// (`ToUnicode` with flag 4: the keyboard state is left as it was); each key up is queued as
+    /// it is (the scoreboard shows while Tab is held).
     unsafe extern "C" fn on_key(vk: u32, is_down: c_int, _user: *mut c_void) {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode};
         if is_down == 0 {
+            if let Ok(mut q) = KEYS.lock() {
+                if q.len() < MAX_KEYS {
+                    q.push_back(Key::Up(vk));
+                }
+            }
             return;
         }
         let mut state = [0u8; 256];
@@ -658,7 +715,8 @@ mod shvi_entry {
         if let Ok(mut q) = KEYS.lock() {
             q.clear(); // keys typed before joining are not chat
         }
-        let mut runner = Runner::new(link.cfg.clone(), FiberPeds { fiber, model: model_key(spawn::MODEL_NAME), features, ui });
+        let peds = FiberPeds { fiber, model: model_key(spawn::MODEL_NAME), features, ui };
+        let mut runner = Runner::new(link.cfg.clone(), link.server_key, peds);
         loop {
             if HOST.get().is_none_or(|h| h.is_blocked()) {
                 let _ = link.to_net.send(ToNet::Log("session: ScriptHook VI's online guard latched; leaving".into()));

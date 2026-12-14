@@ -58,7 +58,10 @@ loaded each copy joins, sends its player's position and shows the other player a
 moved at most twice a second and turned to face where they face (`apps/client/src/session.rs`;
 progress in each copy's `vicemp.log`). Hurting the other player's ped hurts that player in their
 own game, within the `[combat]` limits of `server.toml`; the server's time of day and `weather`
-apply to both. A
+apply to both. Everything between them is encrypted (`crates/secure`): the server makes
+`server\server.key` on its first start and logs its public key (`server key ...`). The first join
+to a server trusts that key and remembers it in `portable\known_servers.txt`; later joins refuse
+a server with another key. `-ServerKey <64 hex digits>` pins it instead. A
 `ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
 
 **The test launcher** (`scripts/vodka-test.ps1`) starts the game as the Vodka launcher's Play

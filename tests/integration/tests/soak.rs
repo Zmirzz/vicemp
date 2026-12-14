@@ -71,6 +71,16 @@ fn churn_for_six_simulated_minutes_leaks_nothing() {
     assert_eq!(sizes.entities, 12, "one character per player, none left behind: {sizes:?}");
     assert!(sizes.visible <= 12 * 11, "{sizes:?}");
     assert!(sizes.priorities <= sizes.visible, "{sizes:?}");
+    assert!(sizes.baselines <= sizes.visible, "snapshot baselines only for entities in view: {sizes:?}");
+    assert!(sizes.baselines > 0, "players acknowledge snapshots, so deltas are in use: {sizes:?}");
+    for &i in &live {
+        let st = sim.clients[i].session.snapshot_stats();
+        assert_eq!(st.missing, 0, "client {i}: {st:?}");
+    }
+    // The secure channel forgets the sessions of players who left: one each for those still here,
+    // no handshakes half done.
+    assert_eq!(sim.secure.session_counts(), (12, 0));
+    assert_eq!(sim.secure.metrics.confirmed, 12 + 36);
     // All players stay within 300 m of each other, so every live game holds exactly the 11
     // others: no ghosts of players who left, none missing.
     for &i in &live {
