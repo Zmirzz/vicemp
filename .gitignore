@@ -5,3 +5,6 @@
 /server/data/
 /portable*/
 /server/bans.toml
+
+# Agent worktrees (local only)
+/.claude/worktrees/
