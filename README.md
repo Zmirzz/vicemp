@@ -14,6 +14,18 @@ under Vodka still need verification. See the [verification record](COMPATIBILITY
 
 ViceMP is an independent project. It ships no game files and does not connect to official services.
 
+## Portable Tauri launcher (Windows x64)
+
+Open `ViceMP.exe` in a writable local folder with WebView2 installed. The interface uses React and Rust. The standalone package includes
+the server, client and ScriptHook. Browse saved or LAN servers, sort by latency, use Quick join,
+or host a local server. Setup includes a first-run wizard, graphics profiles, cache controls and optional HTTPS directory and signed launcher updates. Network hosting is opt-in. Activity shows recent launches and server lists.
+
+To package from source, prepare the [offline UI dependencies](docs/launcher.md#build-from-source), build ScriptHook with `scripts\build-scripthook.cmd` and run
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-launcher.ps1`.
+The output is `target\standalone\ViceMP.exe`. See [setup and limitations](docs/launcher.md)
+for Vodka and LarpCity ZIP installation, PortWatch and dry runs. Neither launcher path
+has been verified in game.
+
 ## Quick start (simulated clients)
 
 Start the dedicated server:
@@ -29,7 +41,7 @@ cargo run --release -p vicemp-server -- --query 127.0.0.1:7788   # name, version
 cargo run --release -p vicemp-bot -- --server 127.0.0.1:7788 --count 2 --build b99f876b74d4a77f
 ```
 
-Protocol 4 sessions use Noise NX. The server makes `server/server.key` on its first start and
+Protocols 4 and 5 use Noise NX. The server makes `server/server.key` on its first start and
 logs its public key. Bots and the plugin can pin it with `--server-key` or `-ServerKey`,
 respectively. The plugin remembers the key on first use when no pin is supplied. See
 [SECURITY.md](SECURITY.md) for session and public query behavior.

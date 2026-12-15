@@ -75,9 +75,10 @@ fn load_config() -> Result<(Config, PathBuf, String), String> {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--config" | "-c" => path = Some(args.next().ok_or("--config needs a path")?),
-            "--query" | "-q" => {
-                let addr = args.next().ok_or("--query needs host:port")?;
-                std::process::exit(match query(&addr) {
+            "--query" | "-q" | "--query-json" | "--discover-lan" => {
+                let lan = a == "--discover-lan";
+                let addr = if lan { "255.255.255.255:7788".into() } else { args.next().ok_or("--query needs host:port")? };
+                std::process::exit(match query(&addr, a == "--query-json" || lan, lan) {
                     Ok(text) => {
                         println!("{text}");
                         0
@@ -93,7 +94,9 @@ fn load_config() -> Result<(Config, PathBuf, String), String> {
                 std::process::exit(0);
             }
             "--help" | "-h" => {
-                println!("usage: vicemp-server [--config server.toml]\n       vicemp-server --query host:port");
+                println!(
+                    "usage: vicemp-server [--config server.toml]\n       vicemp-server --query host:port | --query-json host:port | --discover-lan"
+                );
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other:?} (try --help)")),
@@ -111,22 +114,28 @@ fn load_config() -> Result<(Config, PathBuf, String), String> {
 }
 
 /// Sends one Query (three tries, a second apart) and describes the Info that comes back.
-fn query(addr: &str) -> Result<String, String> {
+fn query(addr: &str, json: bool, lan: bool) -> Result<String, String> {
     use std::net::ToSocketAddrs;
     use vicemp_protocol::{Message, Packet, decode_info_any_version, format_build_id};
     let to = addr.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address")?;
     let bind = if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
     let socket = UdpSocket::bind(bind).map_err(|e| e.to_string())?;
-    socket.set_read_timeout(Some(Duration::from_secs(1))).map_err(|e| e.to_string())?;
+    socket.set_broadcast(lan).map_err(|e| e.to_string())?;
+    let mut found = std::collections::BTreeMap::new();
     let token = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
     let bytes = Packet::new(Message::Query { token }).encode().map_err(|e| e.to_string())?;
     let mut buf = [0u8; 2048];
-    for _ in 0..3 {
+    for _ in 0..if lan { 1 } else { 3 } {
+        let sent = Instant::now();
         socket.send_to(&bytes, to).map_err(|e| e.to_string())?;
         let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline {
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            socket.set_read_timeout(Some(left.max(Duration::from_millis(1)))).map_err(|e| e.to_string())?;
             let Ok((n, from)) = socket.recv_from(&mut buf) else { break };
-            let Some((proto, info)) = (from == to).then(|| decode_info_any_version(&buf[..n])).flatten() else { continue };
+            if from != to && !(lan && from.port() == to.port()) {
+                continue;
+            }
+            let Some((proto, info)) = decode_info_any_version(&buf[..n]) else { continue };
             if info.token != token {
                 continue;
             }
@@ -145,8 +154,28 @@ fn query(addr: &str) -> Result<String, String> {
             if (info.names.len() as u16) < info.players && !info.names.is_empty() {
                 text.push_str(&format!("\n  ({} more)", info.players - info.names.len() as u16));
             }
+            if json {
+                let status = serde_json::json!({
+                    "address": from.to_string(), "name": info.name, "details": text,
+                    "players": info.players, "capacity": info.max_players, "locked": info.password,
+                    "protocol_match": proto == vicemp_protocol::PROTOCOL_VERSION,
+                    "build": format_build_id(&info.required_build),
+                    "rtt_ms": sent.elapsed().as_millis()
+                });
+                if !lan {
+                    return Ok(status.to_string());
+                }
+                found.insert(from, status);
+                if found.len() == 64 {
+                    break;
+                }
+                continue;
+            }
             return Ok(text);
         }
+    }
+    if lan {
+        return Ok(serde_json::Value::Array(found.into_values().collect()).to_string());
     }
     Err("no answer (server down, queries off, or a firewall in the way)".into())
 }
@@ -321,7 +350,11 @@ fn stop_signal() -> Result<Arc<AtomicBool>, String> {
     Ok(stop)
 }
 
-fn run(cfg: Config, base: PathBuf) -> Result<(), String> {
+fn run(mut cfg: Config, base: PathBuf) -> Result<(), String> {
+    // The local launcher passes a one-session password without writing it to TOML.
+    if let Some(value) = std::env::var_os("VICEMP_HOST_PASSWORD").filter(|s| !s.is_empty()) {
+        cfg.server.password = value.into_string().map_err(|_| "invalid host password encoding")?;
+    }
     let stop = stop_signal()?;
     let socket = UdpSocket::bind(cfg.server.bind).map_err(|e| format!("bind {}: {e}", cfg.server.bind))?;
     let tick = Duration::from_secs(1) / cfg.server.tick_rate as u32;

@@ -1,0 +1,66 @@
+name: Windows launcher
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'scripts/**'
+      - 'Cargo.*'
+      - '.github/workflows/launcher.yml'
+      - 'docs/branding/icon.png'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci --ignore-scripts --prefix apps/launcher
+      - run: cargo fetch --locked
+      - run: cargo fetch --locked --manifest-path apps/launcher/Cargo.toml
+      - run: scripts\build-scripthook.cmd
+        shell: cmd
+      - run: .\scripts\build-launcher.ps1
+        shell: powershell
+      - run: cargo test --release --locked --offline --manifest-path apps/launcher/Cargo.toml
+      - run: .\scripts\test-tauri.ps1
+        shell: powershell
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ViceMP-windows-x64
+          path: target/standalone/ViceMP.exe
+          if-no-files-found: error
+  release:
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2022
+    environment: launcher-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ViceMP-windows-x64
+      - name: Sign versioned launcher
+        env:
+          CERTIFICATE: ${{ secrets.LAUNCHER_PFX_BASE64 }}
+          PASSPHRASE: ${{ secrets.LAUNCHER_PFX_PASSWORD }}
+        run: |
+          $file = (Get-Item .\ViceMP.exe).FullName
+          if ("v$((Get-Item $file).VersionInfo.ProductVersion)" -cne $env:GITHUB_REF_NAME) { throw 'Tag/version mismatch' }
+          if (!$env:CERTIFICATE) { throw 'Missing launcher signing certificate' }
+          $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:CERTIFICATE), $env:PASSPHRASE)
+          $sig = Set-AuthenticodeSignature -FilePath $file -Certificate $cert -HashAlgorithm SHA256 -TimestampServer http://timestamp.digicert.com
+          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw 'Signature verification failed' }
+          "$((Get-FileHash $file).Hash)  ViceMP.exe" | Set-Content ViceMP.sha256 -Encoding ascii
+      - name: Publish signed build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" ViceMP.exe ViceMP.sha256 --repo "$env:GITHUB_REPOSITORY" --verify-tag --generate-notes

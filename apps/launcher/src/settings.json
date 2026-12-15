@@ -1,0 +1,2970 @@
+{
+  "vodka": {
+    "display_mode": {
+      "group": "picture",
+      "label": "Window mode",
+      "values": [
+        "borderless",
+        "windowed"
+      ],
+      "about": "Borderless: fills the whole monitor with Direct Flip and instant Alt+Tab (default). Windowed: standard movable window with a frame. Alt+Enter toggles while playing.",
+      "ro": "Mod fereastră"
+    },
+    "hdr": {
+      "group": "picture",
+      "label": "HDR10",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "HDR10 output (BT.2020 PQ). Requires Windows HDR turned on for your display; falls back cleanly to SDR otherwise.",
+      "ro": "HDR10"
+    },
+    "frame_rate": {
+      "group": "picture",
+      "label": "Frame-rate cap",
+      "values": [
+        "20",
+        "30",
+        "40",
+        "60"
+      ],
+      "about": "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+      "ro": "Limită FPS"
+    },
+    "upscaler": {
+      "group": "picture",
+      "label": "Upscaler",
+      "values": [
+        "off",
+        "dlss",
+        "fsr",
+        "xess"
+      ],
+      "about": "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS, FSR or XeSS to change the render scale.",
+      "ro": "Metodă de scalare"
+    },
+    "upscaler_mode": {
+      "group": "picture",
+      "label": "Upscaler mode",
+      "values": [
+        "native",
+        "ultra quality",
+        "quality",
+        "balanced",
+        "performance",
+        "ultra performance"
+      ],
+      "about": "Native uses DLAA with DLSS. Series S supports up to 2560x1440 (experimental). At 1920x1080, Quality renders at 1280x720.",
+      "ro": "Mod de scalare"
+    },
+    "upscaler_sharpening": {
+      "group": "picture",
+      "label": "Upscaler sharpening",
+      "values": [
+        "off",
+        "0.1",
+        "0.2",
+        "0.3",
+        "0.4",
+        "0.5",
+        "0.6",
+        "0.7",
+        "0.8",
+        "0.9",
+        "1"
+      ],
+      "about": "Sharpening strength for the upscaled picture (off to 1.0): runs AMD RCAS or CAS under DLSS, FSR's own RCAS under FSR, none with the title's own upscaler.",
+      "ro": "Claritate la scalare"
+    },
+    "upscaler_sharpener": {
+      "group": "picture",
+      "label": "DLSS sharpener",
+      "values": [
+        "rcas",
+        "cas"
+      ],
+      "about": "Sharpening filter used with DLSS: AMD RCAS (anti-ringing + denoise, default) or AMD CAS (contrast-adaptive micro-contrast). Switches live.",
+      "ro": "Claritate DLSS"
+    },
+    "ray_reconstruction": {
+      "group": "picture",
+      "label": "Ray Reconstruction",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Use DLSS to denoise ray-traced reflections and shadows. Requires nvngx_dlssd.dll. The title's spatial filters are configured at startup.",
+      "ro": "Reconstrucția razelor"
+    },
+    "frame_generation": {
+      "group": "picture",
+      "label": "Frame generation",
+      "values": [
+        "off",
+        "2x",
+        "3x",
+        "4x"
+      ],
+      "about": "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR is 2x; XeSS is 2x on NVIDIA/AMD and up to 4x on Intel Arc). Needs DLSS, FSR or XeSS upscaling.",
+      "ro": "Generare cadre"
+    },
+    "frame_generator": {
+      "group": "picture",
+      "label": "Frame generator",
+      "values": [
+        "dlss",
+        "fsr",
+        "xess"
+      ],
+      "about": "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (Streamline; RTX 40/50 or MFG-Unlocker), AMD FSR (2x on any card), or Intel XeSS (2x on NVIDIA/AMD, 2x-4x on Intel Arc; libxess_fg.dll + libxell.dll in xess\\ beside vodka.exe; takes effect on restart).",
+      "ro": "Generator de cadre"
+    },
+    "reflex": {
+      "group": "picture",
+      "label": "NVIDIA Reflex",
+      "values": [
+        "off",
+        "on",
+        "boost"
+      ],
+      "about": "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
+      "ro": "NVIDIA Reflex"
+    },
+    "texture_detail": {
+      "group": "picture",
+      "label": "Texture detail",
+      "values": [
+        "full",
+        "1 level down",
+        "2 levels down"
+      ],
+      "about": "Streamed textures one or two levels coarser than the title asks for, at every distance: each level down takes about three quarters off the nearest textures' memory on the card. For a card whose memory fills (the VRAM row of the panel, F9).",
+      "ro": "Detalii texturi"
+    },
+    "depth_of_field": {
+      "group": "picture",
+      "label": "Depth of field",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Experimental. Off: no depth-of-field blur, everything stays in focus.",
+      "ro": "Profunzime de câmp"
+    },
+    "first_person": {
+      "group": "picture",
+      "label": "First-person view",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Switches to the character's view on foot and while driving. F7 also toggles it. Game build 1.0.2.1 only.",
+      "ro": "Perspectivă la persoana întâi"
+    },
+    "first_person_fov": {
+      "group": "picture",
+      "label": "First-person FOV",
+      "values": [
+        "70",
+        "71",
+        "72",
+        "73",
+        "74",
+        "75",
+        "76",
+        "77",
+        "78",
+        "79",
+        "80",
+        "81",
+        "82",
+        "83",
+        "84",
+        "85",
+        "86",
+        "87",
+        "88",
+        "89",
+        "90",
+        "91",
+        "92",
+        "93",
+        "94",
+        "95",
+        "96",
+        "97",
+        "98",
+        "99",
+        "100",
+        "101",
+        "102",
+        "103",
+        "104",
+        "105",
+        "106",
+        "107",
+        "108",
+        "109",
+        "110",
+        "111",
+        "112",
+        "113",
+        "114",
+        "115",
+        "116",
+        "117",
+        "118",
+        "119",
+        "120"
+      ],
+      "about": "Base horizontal field of view at 16:9. Zoom still works.",
+      "ro": "Câmp vizual la persoana întâi"
+    },
+    "vignette": {
+      "group": "picture",
+      "label": "Vignette",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Experimental. Off: the corners of the picture are not darkened (the final pass runs a little slower).",
+      "ro": "Vignetare"
+    },
+    "aim_vignette": {
+      "group": "picture",
+      "label": "Aim and speed vignette",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Experimental, game build 1.0.2.1 only. Off: no dark vignette when aiming or moving fast; the exposure then stays as it is too.",
+      "ro": "Vignetare la țintire și viteză"
+    },
+    "dark_edges": {
+      "group": "picture",
+      "label": "Dark screen edges",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Experimental, partial: if square blocks show, turn it back on. Off: the top, bottom and sides are not darkened.",
+      "ro": "Margini întunecate"
+    },
+    "heat_haze": {
+      "group": "picture",
+      "label": "Heat haze",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Experimental. Off: skips heat shimmer distortion while keeping sky and atmosphere intact.",
+      "ro": "Distorsiune termică"
+    },
+    "draw_scale": {
+      "group": "picture",
+      "label": "Draw distance scale",
+      "values": [
+        "20%",
+        "30%",
+        "40%",
+        "50%",
+        "60%",
+        "70%",
+        "80%",
+        "90%",
+        "100%",
+        "125%",
+        "150%"
+      ],
+      "about": "Scales object and grass detail distances and raises small-object culling below 100% to cut CPU draw calls live.",
+      "ro": "Distanță de afișare"
+    },
+    "crowd_density": {
+      "group": "picture",
+      "label": "Crowd density",
+      "values": [
+        "0%",
+        "10%",
+        "25%",
+        "40%",
+        "50%",
+        "65%",
+        "75%",
+        "85%",
+        "100%",
+        "125%",
+        "150%"
+      ],
+      "about": "Scales ambient pedestrian and scenario spawn density live (0% to 150%) to cut CPU AI and draw load (1.0.2.1).",
+      "ro": "Densitatea mulțimii"
+    },
+    "traffic_density": {
+      "group": "picture",
+      "label": "Traffic density",
+      "values": [
+        "0%",
+        "10%",
+        "25%",
+        "40%",
+        "50%",
+        "65%",
+        "75%",
+        "85%",
+        "100%",
+        "125%",
+        "150%"
+      ],
+      "about": "Scales road and parked vehicle spawn density live (0% to 150%) to cut CPU simulation and draw load (1.0.2.1).",
+      "ro": "Densitatea traficului"
+    },
+    "scaling_mode": {
+      "group": "picture",
+      "label": "Render scale (title's)",
+      "values": [
+        "1/1",
+        "1/2",
+        "2/3",
+        "3/4",
+        "4/5",
+        "5/6",
+        "7/8",
+        "9/10",
+        "11/12",
+        "14/15",
+        "29/30"
+      ],
+      "about": "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
+      "ro": "Scara de randare a jocului"
+    },
+    "taa": {
+      "group": "picture",
+      "label": "Temporal anti-aliasing",
+      "values": [
+        "0",
+        "1",
+        "2"
+      ],
+      "about": "The title's temporal anti-aliasing: 0 turns it off, above 0 on (1 is the title's default).",
+      "ro": "Antialiasing temporal"
+    },
+    "motion_blur": {
+      "group": "picture",
+      "label": "Motion blur",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "The title's motion blur.",
+      "ro": "Estompare în mișcare"
+    },
+    "motion_blur_limit": {
+      "group": "picture",
+      "label": "Motion blur limit",
+      "values": [
+        "4",
+        "8",
+        "12",
+        "16",
+        "24",
+        "32"
+      ],
+      "about": "Longest blur, the limit of the motion blur's length (the title's default is 16).",
+      "ro": "Limită de estompare"
+    },
+    "motion_blur_scale": {
+      "group": "picture",
+      "label": "Motion blur scale",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2"
+      ],
+      "about": "Strength of the motion blur, a factor on its length (the title's default is 1).",
+      "ro": "Intensitatea estompării"
+    },
+    "gamma": {
+      "group": "picture",
+      "label": "Gamma",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24",
+        "25",
+        "26",
+        "27",
+        "28",
+        "29",
+        "30"
+      ],
+      "about": "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
+      "ro": "Gamma"
+    },
+    "sync_interval": {
+      "group": "picture",
+      "label": "Sync interval",
+      "values": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "about": "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0.",
+      "ro": "Interval de sincronizare"
+    },
+    "panel_scale": {
+      "group": "picture",
+      "label": "Performance overlay size",
+      "values": [
+        "75%",
+        "100%",
+        "125%",
+        "150%",
+        "200%"
+      ],
+      "about": "Resize the F9 performance overlay and its text. Large sizes shrink to fit the screen.",
+      "ro": "Dimensiunea panoului de performanță"
+    },
+    "desired_fps": {
+      "group": "untested",
+      "label": "Desired frame rate",
+      "values": [
+        "30",
+        "40",
+        "60"
+      ],
+      "about": "A frame rate the title keeps beside the cap; no reader of it was found.",
+      "ro": "Frecvența de cadre dorită"
+    },
+    "directional_shadow_quality": {
+      "group": "untested",
+      "label": "Sun shadow quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the sun's shadows.",
+      "ro": "Calitatea umbrelor solare"
+    },
+    "global_illumination_quality": {
+      "group": "untested",
+      "label": "Global illumination quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the global illumination.",
+      "ro": "Calitatea iluminării globale"
+    },
+    "graphics_quality_preset": {
+      "group": "untested",
+      "label": "Graphics quality preset",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "about": "The title's graphics preset number; no reader of it was found.",
+      "ro": "Presetare grafică"
+    },
+    "lighting_quality": {
+      "group": "untested",
+      "label": "Lighting quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the lighting.",
+      "ro": "Calitatea iluminării"
+    },
+    "local_shadow_quality": {
+      "group": "untested",
+      "label": "Local shadow quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the shadows of local lights.",
+      "ro": "Calitatea umbrelor locale"
+    },
+    "mirror_quality": {
+      "group": "untested",
+      "label": "Mirror quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of mirror reflections.",
+      "ro": "Calitatea oglinzilor"
+    },
+    "particle_quality": {
+      "group": "untested",
+      "label": "Particle quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of particles.",
+      "ro": "Calitatea particulelor"
+    },
+    "reflection_quality": {
+      "group": "untested",
+      "label": "Reflection quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of reflections.",
+      "ro": "Calitatea reflexiilor"
+    },
+    "subsurface_scatter_quality": {
+      "group": "untested",
+      "label": "Subsurface scattering",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of subsurface scattering (skin and the like).",
+      "ro": "Dispersie sub suprafață"
+    },
+    "tessellation": {
+      "group": "untested",
+      "label": "Tessellation",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Tessellation level.",
+      "ro": "Teselare"
+    },
+    "texture_quality": {
+      "group": "untested",
+      "label": "Texture quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Texture quality; no reader of it was found.",
+      "ro": "Calitatea texturilor"
+    },
+    "volumetrics_quality": {
+      "group": "untested",
+      "label": "Volumetrics quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of volumetric effects (fog, light shafts).",
+      "ro": "Calitatea efectelor volumetrice"
+    },
+    "water_quality": {
+      "group": "untested",
+      "label": "Water quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of water.",
+      "ro": "Calitatea apei"
+    },
+    "async_compute_enabled": {
+      "group": "untested",
+      "label": "Asynchronous compute",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Lets the title run work on its asynchronous compute queue.",
+      "ro": "Calcul asincron"
+    },
+    "alpha_transmission": {
+      "group": "untested",
+      "label": "Light through thin surfaces",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of light through thin surfaces (leaves, cloth).",
+      "ro": "Lumină prin suprafețe subțiri"
+    },
+    "bvh_quality": {
+      "group": "untested",
+      "label": "Ray-tracing structure quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the ray-tracing structures.",
+      "ro": "Calitatea structurii de trasare a razelor"
+    },
+    "damage_models_enabled": {
+      "group": "untested",
+      "label": "Damage models",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Damage models of vehicles and objects.",
+      "ro": "Modele de deteriorare"
+    },
+    "decal_quality": {
+      "group": "untested",
+      "label": "Decal quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of decals.",
+      "ro": "Calitatea decalurilor"
+    },
+    "decoration_resolution_shift": {
+      "group": "untested",
+      "label": "Decoration texture shift",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "about": "Resolution of decoration textures, as a power-of-two shift down.",
+      "ro": "Decalaj texturi decorative"
+    },
+    "deepsurface_quality": {
+      "group": "untested",
+      "label": "Deep surface quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of deep surfaces (snow, mud, sand that deforms).",
+      "ro": "Calitatea suprafețelor adânci"
+    },
+    "directional_screen_space_shadow_quality": {
+      "group": "untested",
+      "label": "Sun screen-space shadows",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "about": "Quality of the sun's screen-space shadows.",
+      "ro": "Umbre solare în spațiul ecranului"
+    },
+    "fur_display_quality": {
+      "group": "untested",
+      "label": "Fur display quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of fur.",
+      "ro": "Calitatea blănii"
+    },
+    "grass_lod": {
+      "group": "untested",
+      "label": "Grass detail distance",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Distance scale of grass detail.",
+      "ro": "Distanța detaliilor ierbii"
+    },
+    "hair_gpu_memory_budget": {
+      "group": "untested",
+      "label": "Hair memory budget",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Memory budget of hair on the card.",
+      "ro": "Memorie alocată părului"
+    },
+    "hair_simulation_quality": {
+      "group": "untested",
+      "label": "Hair simulation quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the hair simulation.",
+      "ro": "Calitatea simulării părului"
+    },
+    "lod_scale": {
+      "group": "untested",
+      "label": "Object detail distance",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Distance scale of object detail.",
+      "ro": "Distanța detaliilor obiectelor"
+    },
+    "tex_lod_scale_global": {
+      "group": "untested",
+      "label": "Texture distance, all",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Texture detail distance scale, all textures.",
+      "ro": "Distanța tuturor texturilor"
+    },
+    "tex_lod_scale_mat_high": {
+      "group": "untested",
+      "label": "Texture distance, high mat.",
+      "values": [
+        "0.0625",
+        "0.125",
+        "0.1875",
+        "0.25",
+        "0.375",
+        "0.5",
+        "1"
+      ],
+      "about": "Texture detail distance scale, high-detail materials.",
+      "ro": "Distanța texturilor materialelor de calitate înaltă"
+    },
+    "tex_lod_scale_mat_med": {
+      "group": "untested",
+      "label": "Texture distance, medium mat.",
+      "values": [
+        "0.125",
+        "0.25",
+        "0.375",
+        "0.5",
+        "0.75",
+        "1",
+        "2"
+      ],
+      "about": "Texture detail distance scale, medium-detail materials.",
+      "ro": "Distanța texturilor materialelor medii"
+    },
+    "tex_lod_scale_mat_low": {
+      "group": "untested",
+      "label": "Texture distance, low mat.",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Texture detail distance scale, low-detail materials.",
+      "ro": "Distanța texturilor materialelor de calitate joasă"
+    },
+    "tex_lod_scale_buildings": {
+      "group": "untested",
+      "label": "Texture distance, buildings",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Texture detail distance scale, buildings.",
+      "ro": "Distanța texturilor clădirilor"
+    },
+    "tex_lod_scale_objects": {
+      "group": "untested",
+      "label": "Texture distance, objects",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Texture detail distance scale, objects.",
+      "ro": "Distanța texturilor obiectelor"
+    },
+    "tex_lod_scale_hd": {
+      "group": "untested",
+      "label": "Texture distance, HD models",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Texture detail distance scale, high-detail models.",
+      "ro": "Distanța texturilor modelelor HD"
+    },
+    "tex_lod_scale_orphan_hd": {
+      "group": "untested",
+      "label": "Texture distance, lone HD",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Texture detail distance scale, high-detail models without a parent.",
+      "ro": "Distanța texturilor HD izolate"
+    },
+    "tex_lod_scale_lod": {
+      "group": "untested",
+      "label": "Texture distance, distant",
+      "values": [
+        "0.5",
+        "1",
+        "1.5",
+        "2",
+        "3",
+        "4",
+        "8"
+      ],
+      "about": "Texture detail distance scale, distant models.",
+      "ro": "Distanța texturilor îndepărtate"
+    },
+    "tex_lod_scale_slod1": {
+      "group": "untested",
+      "label": "Texture distance, far 1",
+      "values": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "6",
+        "8",
+        "16"
+      ],
+      "about": "Texture detail distance scale, far models, level 1.",
+      "ro": "Distanța texturilor 1"
+    },
+    "tex_lod_scale_slod2": {
+      "group": "untested",
+      "label": "Texture distance, far 2",
+      "values": [
+        "2",
+        "4",
+        "6",
+        "8",
+        "12",
+        "16",
+        "32"
+      ],
+      "about": "Texture detail distance scale, far models, level 2.",
+      "ro": "Distanța texturilor 2"
+    },
+    "tex_lod_scale_slod3": {
+      "group": "untested",
+      "label": "Texture distance, far 3",
+      "values": [
+        "4",
+        "8",
+        "12",
+        "16",
+        "24",
+        "32",
+        "64"
+      ],
+      "about": "Texture detail distance scale, far models, level 3.",
+      "ro": "Distanța texturilor 3"
+    },
+    "tex_lod_scale_slod4": {
+      "group": "untested",
+      "label": "Texture distance, far 4",
+      "values": [
+        "8",
+        "16",
+        "24",
+        "32",
+        "48",
+        "64",
+        "128"
+      ],
+      "about": "Texture detail distance scale, far models, level 4.",
+      "ro": "Distanța texturilor 4"
+    },
+    "small_cull_threshold": {
+      "group": "untested",
+      "label": "Small object cull size",
+      "values": [
+        "0",
+        "0.5",
+        "1",
+        "2",
+        "4"
+      ],
+      "about": "Size under which small objects are not drawn.",
+      "ro": "Prag de eliminare a obiectelor mici"
+    },
+    "max_tex_upgrades_per_frame": {
+      "group": "untested",
+      "label": "Texture upgrades a frame",
+      "values": [
+        "1",
+        "2",
+        "5",
+        "10",
+        "20",
+        "40"
+      ],
+      "about": "Texture detail upgrades the streamer makes a frame at most.",
+      "ro": "Actualizări de texturi pe cadru"
+    },
+    "texture_streaming_quality": {
+      "group": "untested",
+      "label": "Texture streaming quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of texture streaming.",
+      "ro": "Calitatea încărcării texturilor"
+    },
+    "lens_flares_screen_res_div_exponent": {
+      "group": "untested",
+      "label": "Lens flare resolution shift",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "about": "Resolution of lens flares, as a power-of-two division of the screen.",
+      "ro": "Rezoluția reflexiilor lentilei"
+    },
+    "ped_max_texture_quality": {
+      "group": "untested",
+      "label": "People texture limit",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Highest texture quality of people.",
+      "ro": "Limită texturi personaje"
+    },
+    "ped_prop_max_texture_quality": {
+      "group": "untested",
+      "label": "People props texture limit",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Highest texture quality of people's props.",
+      "ro": "Limită texturi accesorii"
+    },
+    "pom_quality": {
+      "group": "untested",
+      "label": "Parallax occlusion quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of parallax occlusion mapping.",
+      "ro": "Calitatea ocluziei de paralaxă"
+    },
+    "rt_directional_shadows": {
+      "group": "untested",
+      "label": "Ray-traced sun shadows",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Ray-traced shadows of the sun.",
+      "ro": "Umbre solare prin trasarea razelor"
+    },
+    "rt_local_shadows": {
+      "group": "untested",
+      "label": "Ray-traced local shadows",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Ray-traced shadows of local lights.",
+      "ro": "Umbre locale prin trasarea razelor"
+    },
+    "rt_lod_light_shadows": {
+      "group": "untested",
+      "label": "Ray-traced distant lights",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Ray-traced shadows of distant lights.",
+      "ro": "Lumini îndepărtate prin trasarea razelor"
+    },
+    "rt_dynamic_shadows": {
+      "group": "untested",
+      "label": "Ray-traced moving shadows",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Ray-traced shadows of moving objects.",
+      "ro": "Umbre dinamice prin trasarea razelor"
+    },
+    "shadow_alpha_shadow_quality": {
+      "group": "untested",
+      "label": "See-through shadow quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of shadows of see-through surfaces.",
+      "ro": "Calitatea umbrelor transparente"
+    },
+    "shadow_alpha_tinted_shadows": {
+      "group": "untested",
+      "label": "Tinted see-through shadows",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Tinted shadows of see-through surfaces.",
+      "ro": "Umbre transparente colorate"
+    },
+    "shadow_grass_shadows": {
+      "group": "untested",
+      "label": "Grass shadows",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of grass shadows.",
+      "ro": "Umbrele ierbii"
+    },
+    "shadow_long_shadows": {
+      "group": "untested",
+      "label": "Long shadows",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Long shadows.",
+      "ro": "Umbre lungi"
+    },
+    "shadow_particle_shadows": {
+      "group": "untested",
+      "label": "Particle shadows",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Shadows of particles.",
+      "ro": "Umbrele particulelor"
+    },
+    "shadow_soft_shadows": {
+      "group": "untested",
+      "label": "Soft shadows",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Soft shadows.",
+      "ro": "Umbre difuze"
+    },
+    "sharpen_intensity": {
+      "group": "untested",
+      "label": "Sharpening strength (adv.)",
+      "values": [
+        "0",
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.25",
+        "1.5",
+        "2"
+      ],
+      "about": "A second sharpening strength, of the advanced part; no reader of it was found.",
+      "ro": "Intensitatea clarității (avansat)"
+    },
+    "ssro_sample_count": {
+      "group": "untested",
+      "label": "Screen-space samples",
+      "values": [
+        "1",
+        "2",
+        "4",
+        "8"
+      ],
+      "about": "Samples of the screen-space reflection and occlusion.",
+      "ro": "Eșantioane în spațiul ecranului"
+    },
+    "transfer_queues_enabled": {
+      "group": "untested",
+      "label": "Transfer queues",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Lets the title use its transfer queues.",
+      "ro": "Cozi de transfer"
+    },
+    "tree_quality": {
+      "group": "untested",
+      "label": "Tree quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of trees.",
+      "ro": "Calitatea copacilor"
+    },
+    "tree_tessellation_enabled": {
+      "group": "untested",
+      "label": "Tree tessellation",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Tessellation of trees.",
+      "ro": "Teselarea copacilor"
+    },
+    "imposter_quality": {
+      "group": "untested",
+      "label": "Imposter quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of imposters (flat stand-ins for distant objects).",
+      "ro": "Calitatea modelelor simplificate"
+    },
+    "vehicle_lod_bias": {
+      "group": "untested",
+      "label": "Vehicle detail bias",
+      "values": [
+        "-1",
+        "-0.5",
+        "0",
+        "0.5",
+        "1"
+      ],
+      "about": "Detail bias of vehicles.",
+      "ro": "Ajustarea detaliilor vehiculelor"
+    },
+    "vehicle_max_texture_quality": {
+      "group": "untested",
+      "label": "Vehicle texture limit",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Highest texture quality of vehicles.",
+      "ro": "Limită texturi vehicule"
+    },
+    "vehicle_hd_count": {
+      "group": "untested",
+      "label": "High-detail vehicles",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "6",
+        "8"
+      ],
+      "about": "Vehicles in high detail at once.",
+      "ro": "Vehicule cu detalii ridicate"
+    },
+    "volumetrics_lighting_quality": {
+      "group": "untested",
+      "label": "Volumetric lighting quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the lighting of volumetric effects.",
+      "ro": "Calitatea iluminării volumetrice"
+    },
+    "volumetrics_raymarch_resolution_unclamped": {
+      "group": "untested",
+      "label": "Volumetric full resolution",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Ray marching of volumetric effects at an unclamped resolution.",
+      "ro": "Rezoluție volumetrică completă"
+    },
+    "water_lighting_quality": {
+      "group": "untested",
+      "label": "Water lighting quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the lighting of water.",
+      "ro": "Calitatea iluminării apei"
+    },
+    "water_reflection_res_x": {
+      "group": "untested",
+      "label": "Water reflection width",
+      "values": [
+        "256",
+        "512",
+        "1024",
+        "2048"
+      ],
+      "about": "Width of the water reflection.",
+      "ro": "Lățimea reflexiilor apei"
+    },
+    "water_reflection_res_y": {
+      "group": "untested",
+      "label": "Water reflection height",
+      "values": [
+        "128",
+        "256",
+        "512",
+        "1024"
+      ],
+      "about": "Height of the water reflection.",
+      "ro": "Înălțimea reflexiilor apei"
+    },
+    "water_reflection_ssr": {
+      "group": "untested",
+      "label": "Water screen-space reflection",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Screen-space reflections on water.",
+      "ro": "Reflexii pe apă în spațiul ecranului"
+    },
+    "water_simulation_quality": {
+      "group": "untested",
+      "label": "Water simulation quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the water simulation.",
+      "ro": "Calitatea simulării apei"
+    },
+    "water_surface_wave_sim_quality": {
+      "group": "untested",
+      "label": "Water wave simulation",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the water surface wave simulation.",
+      "ro": "Simularea valurilor"
+    },
+    "water_tessellation_quality": {
+      "group": "untested",
+      "label": "Water tessellation",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Tessellation of water.",
+      "ro": "Teselarea apei"
+    },
+    "weapon_max_texture_quality": {
+      "group": "untested",
+      "label": "Weapon texture limit",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Highest texture quality of weapons.",
+      "ro": "Limită texturi arme"
+    },
+    "world_height_shadow_quality": {
+      "group": "untested",
+      "label": "Height-map shadow quality",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "about": "Quality of the world height-map shadows.",
+      "ro": "Calitatea umbrelor hărții de înălțime"
+    },
+    "map_msaa": {
+      "group": "untested",
+      "label": "Map multisampling",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Multisampling of the map.",
+      "ro": "Eșantionare multiplă a hărții"
+    },
+    "vrs_enabled": {
+      "group": "untested",
+      "label": "Variable-rate shading",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Variable-rate shading.",
+      "ro": "Umbrire cu rată variabilă"
+    },
+    "timecycle_quality": {
+      "group": "untested",
+      "label": "Time-of-day quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the time-of-day effects.",
+      "ro": "Calitatea ciclului zilnic"
+    },
+    "manual_mip_bias": {
+      "group": "untested",
+      "label": "Texture level bias",
+      "values": [
+        "-2",
+        "-1",
+        "-0.5",
+        "0",
+        "0.5",
+        "1"
+      ],
+      "about": "Texture level bias added by hand (below 0 sharper, above 0 blurrier).",
+      "ro": "Ajustarea nivelului texturilor"
+    }
+  },
+  "city": {
+    "language": {
+      "group": "picture",
+      "label": "Language",
+      "values": [
+        "en",
+        "de",
+        "fr",
+        "pl",
+        "tr",
+        "zh-CN",
+        "zh-TW",
+        "es",
+        "pt-BR",
+        "ru",
+        "it"
+      ],
+      "about": "Display language for the menu, performance overlay and advisor. Takes effect immediately.",
+      "ro": "Limbă"
+    },
+    "resolution": {
+      "group": "picture",
+      "label": "Resolution",
+      "values": [
+        "3840x2160",
+        "5120x1440",
+        "3440x1440",
+        "3840x1200",
+        "2560x1440",
+        "1920x1080",
+        "1664x936",
+        "1280x720"
+      ],
+      "about": "Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it).",
+      "ro": "Rezoluție"
+    },
+    "frame_rate": {
+      "group": "picture",
+      "label": "Frame-rate cap",
+      "values": [
+        "15",
+        "20",
+        "25",
+        "30",
+        "40",
+        "60"
+      ],
+      "about": "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+      "ro": "Limită FPS"
+    },
+    "upscaler": {
+      "group": "picture",
+      "label": "Upscaler",
+      "values": [
+        "off",
+        "dlss",
+        "fsr",
+        "dittosr"
+      ],
+      "about": "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1) or DittoSR (its folder dittosr beside larp.exe, or LARP_DITTOSR_PATH), in place of the title's own (off), which renders at two thirds of the output size unless the render scale is set.",
+      "ro": "Metodă de scalare"
+    },
+    "upscaler_mode": {
+      "group": "picture",
+      "label": "Upscaler mode",
+      "values": [
+        "native",
+        "ultra quality",
+        "quality",
+        "balanced",
+        "performance",
+        "ultra performance"
+      ],
+      "about": "Render size while DLSS, FSR or DittoSR upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
+      "ro": "Mod de scalare"
+    },
+    "upscaler_sharpening": {
+      "group": "picture",
+      "label": "Upscaler sharpening",
+      "values": [
+        "off",
+        "0.1",
+        "0.2",
+        "0.3",
+        "0.4",
+        "0.5",
+        "0.6",
+        "0.7",
+        "0.8",
+        "0.9",
+        "1"
+      ],
+      "about": "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's under DLSS, none with the title's own upscaler. DittoSR sharpens by its own dittosr.ini (sharpness). The title's own sharpening never runs with an upscaler.",
+      "ro": "Claritate la scalare"
+    },
+    "hud_placement": {
+      "group": "picture",
+      "label": "HUD placement",
+      "values": [
+        "centered",
+        "screen edges"
+      ],
+      "about": "Experimental radar placement on native ultrawide output.",
+      "ro": "Poziția interfeței"
+    },
+    "hud_scale": {
+      "group": "picture",
+      "label": "HUD scale",
+      "values": [
+        "50%",
+        "75%",
+        "100%",
+        "125%",
+        "150%"
+      ],
+      "about": "Experimental radar size, anchored at the bottom left.",
+      "ro": "Scara interfeței"
+    },
+    "exposure": {
+      "group": "picture",
+      "label": "Exposure (EV)",
+      "values": [
+        "-2.0",
+        "-1.5",
+        "-1.0",
+        "-0.75",
+        "-0.5",
+        "-0.25",
+        "0.0",
+        "+0.25",
+        "+0.5",
+        "+0.75",
+        "+1.0",
+        "+1.5",
+        "+2.0"
+      ],
+      "about": "Live brightness offset in EV for the finished picture (-2.0 to +2.0 EV). Works immediately without restarting.",
+      "ro": "Expunere (EV)"
+    },
+    "hdr": {
+      "group": "picture",
+      "label": "HDR10 output",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "The picture as HDR10 on a display Windows has in HDR mode; the title then makes its own HDR picture. Off is the SDR picture.",
+      "ro": "Ieșire HDR10"
+    },
+    "hdr_paper_white": {
+      "group": "picture",
+      "label": "HDR paper white (nits)",
+      "values": [
+        "80",
+        "100",
+        "120",
+        "150",
+        "203",
+        "250",
+        "300",
+        "400",
+        "500"
+      ],
+      "about": "How bright the SDR parts (the HUD and the menus) are on an HDR10 output. Works immediately without restarting.",
+      "ro": "Alb de referință HDR (niți)"
+    },
+    "hdr_peak_nits": {
+      "group": "picture",
+      "label": "HDR peak brightness (nits)",
+      "values": [
+        "400",
+        "600",
+        "800",
+        "1000",
+        "1500",
+        "2000",
+        "4000"
+      ],
+      "about": "The display's peak brightness as the title is told it, which its HDR tone mapping aims at. Default is what the display reports.",
+      "ro": "Luminozitate maximă HDR (niți)"
+    },
+    "frame_generation": {
+      "group": "picture",
+      "label": "Frame generation",
+      "values": [
+        "off",
+        "2x",
+        "3x",
+        "4x",
+        "5x",
+        "6x"
+      ],
+      "about": "Pictures generated between the title's frames: one to five to each (2x to 6x; FSR and DittoSR make one). Needs DLSS, FSR or DittoSR upscaling.",
+      "ro": "Generare cadre"
+    },
+    "frame_generator": {
+      "group": "picture",
+      "label": "Frame generator",
+      "values": [
+        "dlss",
+        "fsr",
+        "mvfg",
+        "ditto"
+      ],
+      "about": "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, AMD FSR's, MVFG, the layer's own (any card, up to 6x), or DittoSR's (its ini's frame_gen=1). Each works with each upscaler.",
+      "ro": "Generator de cadre"
+    },
+    "reflex": {
+      "group": "picture",
+      "label": "NVIDIA Reflex",
+      "values": [
+        "off",
+        "on",
+        "boost"
+      ],
+      "about": "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
+      "ro": "NVIDIA Reflex"
+    },
+    "antilag2": {
+      "group": "picture",
+      "label": "AMD Anti-Lag 2",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs.",
+      "ro": "AMD Anti-Lag 2"
+    },
+    "texture_detail": {
+      "group": "picture",
+      "label": "Texture detail",
+      "values": [
+        "full",
+        "1 level down",
+        "2 levels down"
+      ],
+      "about": "Streamed textures one or two levels coarser than the title asks for, at every distance: each level down takes about three quarters off the nearest textures' memory on the card. For a card whose memory fills (the VRAM row of the panel, F9).",
+      "ro": "Detalii texturi"
+    },
+    "nvapi_cvv": {
+      "group": "picture",
+      "label": "NVAPI CPU-Visible VRAM (CVV)",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Opt-in NVIDIA NVAPI CPU-visible VRAM for NVIDIA GPUs with Resizable BAR / expanded BAR1 (> 256 MiB) when D3D12 GPU_UPLOAD is unavailable (e.g. RTX 20 Turing or Windows 10 / pre-24H2 RTX 30/40/50). Off by default; takes effect on next start.",
+      "ro": "VRAM vizibilă procesorului prin NVAPI"
+    },
+    "first_person": {
+      "group": "picture",
+      "label": "First-person view",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "The view from the character's eyes, on foot and driving. F7 and the title's camera prompt switch it too. Game build 1.0.2.1 only.",
+      "ro": "Perspectivă la persoana întâi"
+    },
+    "fov_third_on_foot": {
+      "group": "picture",
+      "label": "FOV: third person, on foot",
+      "values": [
+        "80",
+        "85",
+        "90",
+        "95",
+        "100",
+        "105",
+        "110",
+        "115",
+        "120"
+      ],
+      "about": "Width of the view behind the character on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.",
+      "ro": "Câmp vizual la persoana a treia, pe jos"
+    },
+    "fov_third_vehicle": {
+      "group": "picture",
+      "label": "FOV: third person, vehicle",
+      "values": [
+        "80",
+        "85",
+        "90",
+        "95",
+        "100",
+        "105",
+        "110",
+        "115",
+        "120"
+      ],
+      "about": "Width of the view behind a vehicle you are in, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.",
+      "ro": "Câmp vizual la persoana a treia, în vehicul"
+    },
+    "fov_first_on_foot": {
+      "group": "picture",
+      "label": "FOV: first person, on foot",
+      "values": [
+        "80",
+        "85",
+        "90",
+        "95",
+        "100",
+        "105",
+        "110",
+        "115",
+        "120"
+      ],
+      "about": "Width of the first-person view on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.",
+      "ro": "Câmp vizual la persoana întâi, pe jos"
+    },
+    "fov_first_vehicle": {
+      "group": "picture",
+      "label": "FOV: first person, vehicle",
+      "values": [
+        "80",
+        "85",
+        "90",
+        "95",
+        "100",
+        "105",
+        "110",
+        "115",
+        "120"
+      ],
+      "about": "Width of the first-person view in a vehicle, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.",
+      "ro": "Câmp vizual la persoana întâi, în vehicul"
+    },
+    "vignette": {
+      "group": "picture",
+      "label": "Vignette",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "The darkened corners and edges of the picture, also when aiming or moving fast. Off removes them. Game build 1.0.2.1 only.",
+      "ro": "Vignetare"
+    },
+    "film_grain": {
+      "group": "picture",
+      "label": "Film grain",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Experimental: the noise the title lays over the picture. Off removes it. Not yet confirmed in game. Game build 1.0.2.1 only.",
+      "ro": "Granulație de film"
+    },
+    "lens_flares": {
+      "group": "picture",
+      "label": "Lens flares",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Experimental: the flares bright lights and the sun leave on the lens. Off removes them. Not yet confirmed in game. Game build 1.0.2.1 only.",
+      "ro": "Reflexii ale lentilei"
+    },
+    "weather_fix": {
+      "group": "picture",
+      "label": "Weather fix",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Experimental: puts right the title's stuck weather: expired weather holds, weather locks that scripts leave behind, and the season of the story chapter reached. Weather still changes slowly, by the title's own schedule. Game build 1.0.2.1 only.",
+      "ro": "Corecție vreme"
+    },
+    "scaling_mode": {
+      "group": "picture",
+      "label": "Render scale (title's)",
+      "values": [
+        "1/1",
+        "1/2",
+        "2/3",
+        "3/4",
+        "4/5",
+        "5/6",
+        "7/8",
+        "9/10",
+        "11/12",
+        "14/15",
+        "29/30"
+      ],
+      "about": "The title's own upscaler's render size (upscaler off) as a part of the output size, 1/1 the whole output. Console default renders at 2/3: on Series S the upscaler takes it to the full output, on Series X it upscales only to 2/3 and the rest is stretched, so picking 2/3 is sharper there. While DLSS or FSR upscales its size is used instead.",
+      "ro": "Scara de randare a jocului"
+    },
+    "taa": {
+      "group": "picture",
+      "label": "Temporal anti-aliasing",
+      "values": [
+        "0",
+        "1",
+        "2"
+      ],
+      "about": "The title's temporal anti-aliasing: 0 turns it off, above 0 on. Under DLSS, FSR and DittoSR the title already runs its FidelityFX path instead of its own TAA2 pass, so leave it at default (the title's own value).",
+      "ro": "Antialiasing temporal"
+    },
+    "motion_blur": {
+      "group": "picture",
+      "label": "Motion blur",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "The title's motion blur.",
+      "ro": "Estompare în mișcare"
+    },
+    "motion_blur_limit": {
+      "group": "picture",
+      "label": "Motion blur limit",
+      "values": [
+        "4",
+        "8",
+        "12",
+        "16",
+        "24",
+        "32"
+      ],
+      "about": "Longest blur, the limit of the motion blur's length (the title's default is 16).",
+      "ro": "Limită de estompare"
+    },
+    "motion_blur_scale": {
+      "group": "picture",
+      "label": "Motion blur scale",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2"
+      ],
+      "about": "Strength of the motion blur, a factor on its length (the title's default is 1).",
+      "ro": "Intensitatea estompării"
+    },
+    "gamma": {
+      "group": "picture",
+      "label": "Gamma",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24",
+        "25",
+        "26",
+        "27",
+        "28",
+        "29",
+        "30"
+      ],
+      "about": "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
+      "ro": "Gamma"
+    },
+    "sync_interval": {
+      "group": "picture",
+      "label": "Sync interval",
+      "values": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "about": "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0.",
+      "ro": "Interval de sincronizare"
+    },
+    "desired_fps": {
+      "group": "untested",
+      "label": "Desired frame rate",
+      "values": [
+        "30",
+        "40",
+        "60"
+      ],
+      "about": "A frame rate the title keeps beside the cap; no reader of it was found.",
+      "ro": "Frecvența de cadre dorită"
+    },
+    "directional_shadow_quality": {
+      "group": "untested",
+      "label": "Sun shadow quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the sun's shadows.",
+      "ro": "Calitatea umbrelor solare"
+    },
+    "global_illumination_quality": {
+      "group": "untested",
+      "label": "Global illumination quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the global illumination.",
+      "ro": "Calitatea iluminării globale"
+    },
+    "graphics_quality_preset": {
+      "group": "untested",
+      "label": "Graphics quality preset",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "about": "The title's graphics preset number; no reader of it was found.",
+      "ro": "Presetare grafică"
+    },
+    "lighting_quality": {
+      "group": "untested",
+      "label": "Lighting quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the lighting.",
+      "ro": "Calitatea iluminării"
+    },
+    "local_shadow_quality": {
+      "group": "untested",
+      "label": "Local shadow quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the shadows of local lights.",
+      "ro": "Calitatea umbrelor locale"
+    },
+    "mirror_quality": {
+      "group": "untested",
+      "label": "Mirror quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of mirror reflections.",
+      "ro": "Calitatea oglinzilor"
+    },
+    "particle_quality": {
+      "group": "untested",
+      "label": "Particle quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of particles.",
+      "ro": "Calitatea particulelor"
+    },
+    "reflection_quality": {
+      "group": "untested",
+      "label": "Reflection quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of reflections.",
+      "ro": "Calitatea reflexiilor"
+    },
+    "subsurface_scatter_quality": {
+      "group": "untested",
+      "label": "Subsurface scattering",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of subsurface scattering (skin and the like).",
+      "ro": "Dispersie sub suprafață"
+    },
+    "tessellation": {
+      "group": "untested",
+      "label": "Tessellation",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Tessellation level.",
+      "ro": "Teselare"
+    },
+    "texture_quality": {
+      "group": "untested",
+      "label": "Texture quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Texture quality; no reader of it was found.",
+      "ro": "Calitatea texturilor"
+    },
+    "volumetrics_quality": {
+      "group": "untested",
+      "label": "Volumetrics quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of volumetric effects (fog, light shafts).",
+      "ro": "Calitatea efectelor volumetrice"
+    },
+    "water_quality": {
+      "group": "untested",
+      "label": "Water quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of water.",
+      "ro": "Calitatea apei"
+    },
+    "async_compute_enabled": {
+      "group": "untested",
+      "label": "Asynchronous compute",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Lets the title run work on its asynchronous compute queue.",
+      "ro": "Calcul asincron"
+    },
+    "alpha_transmission": {
+      "group": "untested",
+      "label": "Light through thin surfaces",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of light through thin surfaces (leaves, cloth).",
+      "ro": "Lumină prin suprafețe subțiri"
+    },
+    "bvh_quality": {
+      "group": "untested",
+      "label": "Ray-tracing structure quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the ray-tracing structures.",
+      "ro": "Calitatea structurii de trasare a razelor"
+    },
+    "damage_models_enabled": {
+      "group": "untested",
+      "label": "Damage models",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Damage models of vehicles and objects.",
+      "ro": "Modele de deteriorare"
+    },
+    "decal_quality": {
+      "group": "untested",
+      "label": "Decal quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of decals.",
+      "ro": "Calitatea decalurilor"
+    },
+    "decoration_texture_shift": {
+      "group": "untested",
+      "label": "Decoration texture shift",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "alias": "decoration_resolution_shift",
+      "about": "Resolution of decoration textures, as a power-of-two shift down.",
+      "ro": "Decalaj texturi decorative"
+    },
+    "deepsurface_quality": {
+      "group": "untested",
+      "label": "Deep surface quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of deep surfaces (snow, mud, sand that deforms).",
+      "ro": "Calitatea suprafețelor adânci"
+    },
+    "directional_screen_space_shadow_quality": {
+      "group": "untested",
+      "label": "Sun screen-space shadows",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "about": "Quality of the sun's screen-space shadows.",
+      "ro": "Umbre solare în spațiul ecranului"
+    },
+    "fur_display_quality": {
+      "group": "untested",
+      "label": "Fur display quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of fur.",
+      "ro": "Calitatea blănii"
+    },
+    "grass_lod": {
+      "group": "untested",
+      "label": "Grass detail distance",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "about": "Distance scale of grass detail.",
+      "ro": "Distanța detaliilor ierbii"
+    },
+    "hair_gpu_memory_budget": {
+      "group": "untested",
+      "label": "Hair memory budget",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Memory budget of hair on the card.",
+      "ro": "Memorie alocată părului"
+    },
+    "hair_simulation_quality": {
+      "group": "untested",
+      "label": "Hair simulation quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the hair simulation.",
+      "ro": "Calitatea simulării părului"
+    },
+    "object_detail_distance": {
+      "group": "untested",
+      "label": "Object detail distance",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "alias": "lod_scale",
+      "about": "Distance scale of object detail.",
+      "ro": "Distanța detaliilor obiectelor"
+    },
+    "texture_distance_all": {
+      "group": "untested",
+      "label": "Texture distance, all",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "alias": "tex_lod_scale_global",
+      "about": "Texture detail distance scale, all textures.",
+      "ro": "Distanța tuturor texturilor"
+    },
+    "texture_distance_high_mat": {
+      "group": "untested",
+      "label": "Texture distance, high mat.",
+      "values": [
+        "0.0625",
+        "0.125",
+        "0.1875",
+        "0.25",
+        "0.375",
+        "0.5",
+        "1"
+      ],
+      "alias": "tex_lod_scale_mat_high",
+      "about": "Texture detail distance scale, high-detail materials.",
+      "ro": "Distanța texturilor materialelor de calitate înaltă"
+    },
+    "texture_distance_medium_mat": {
+      "group": "untested",
+      "label": "Texture distance, medium mat.",
+      "values": [
+        "0.125",
+        "0.25",
+        "0.375",
+        "0.5",
+        "0.75",
+        "1",
+        "2"
+      ],
+      "alias": "tex_lod_scale_mat_med",
+      "about": "Texture detail distance scale, medium-detail materials.",
+      "ro": "Distanța texturilor materialelor medii"
+    },
+    "texture_distance_low_mat": {
+      "group": "untested",
+      "label": "Texture distance, low mat.",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "alias": "tex_lod_scale_mat_low",
+      "about": "Texture detail distance scale, low-detail materials.",
+      "ro": "Distanța texturilor materialelor de calitate joasă"
+    },
+    "texture_distance_buildings": {
+      "group": "untested",
+      "label": "Texture distance, buildings",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "alias": "tex_lod_scale_buildings",
+      "about": "Texture detail distance scale, buildings.",
+      "ro": "Distanța texturilor clădirilor"
+    },
+    "texture_distance_objects": {
+      "group": "untested",
+      "label": "Texture distance, objects",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "alias": "tex_lod_scale_objects",
+      "about": "Texture detail distance scale, objects.",
+      "ro": "Distanța texturilor obiectelor"
+    },
+    "texture_distance_hd_models": {
+      "group": "untested",
+      "label": "Texture distance, HD models",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "alias": "tex_lod_scale_hd",
+      "about": "Texture detail distance scale, high-detail models.",
+      "ro": "Distanța texturilor modelelor HD"
+    },
+    "texture_distance_lone_hd": {
+      "group": "untested",
+      "label": "Texture distance, lone HD",
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.5",
+        "2",
+        "4"
+      ],
+      "alias": "tex_lod_scale_orphan_hd",
+      "about": "Texture detail distance scale, high-detail models without a parent.",
+      "ro": "Distanța texturilor HD izolate"
+    },
+    "texture_distance_distant": {
+      "group": "untested",
+      "label": "Texture distance, distant",
+      "values": [
+        "0.5",
+        "1",
+        "1.5",
+        "2",
+        "3",
+        "4",
+        "8"
+      ],
+      "alias": "tex_lod_scale_lod",
+      "about": "Texture detail distance scale, distant models.",
+      "ro": "Distanța texturilor îndepărtate"
+    },
+    "texture_distance_far_1": {
+      "group": "untested",
+      "label": "Texture distance, far 1",
+      "values": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "6",
+        "8",
+        "16"
+      ],
+      "alias": "tex_lod_scale_slod1",
+      "about": "Texture detail distance scale, far models, level 1.",
+      "ro": "Distanța texturilor 1"
+    },
+    "texture_distance_far_2": {
+      "group": "untested",
+      "label": "Texture distance, far 2",
+      "values": [
+        "2",
+        "4",
+        "6",
+        "8",
+        "12",
+        "16",
+        "32"
+      ],
+      "alias": "tex_lod_scale_slod2",
+      "about": "Texture detail distance scale, far models, level 2.",
+      "ro": "Distanța texturilor 2"
+    },
+    "texture_distance_far_3": {
+      "group": "untested",
+      "label": "Texture distance, far 3",
+      "values": [
+        "4",
+        "8",
+        "12",
+        "16",
+        "24",
+        "32",
+        "64"
+      ],
+      "alias": "tex_lod_scale_slod3",
+      "about": "Texture detail distance scale, far models, level 3.",
+      "ro": "Distanța texturilor 3"
+    },
+    "texture_distance_far_4": {
+      "group": "untested",
+      "label": "Texture distance, far 4",
+      "values": [
+        "8",
+        "16",
+        "24",
+        "32",
+        "48",
+        "64",
+        "128"
+      ],
+      "alias": "tex_lod_scale_slod4",
+      "about": "Texture detail distance scale, far models, level 4.",
+      "ro": "Distanța texturilor 4"
+    },
+    "small_cull_threshold": {
+      "group": "untested",
+      "label": "Small object cull size",
+      "values": [
+        "0",
+        "0.5",
+        "1",
+        "2",
+        "4"
+      ],
+      "about": "Size under which small objects are not drawn.",
+      "ro": "Prag de eliminare a obiectelor mici"
+    },
+    "texture_upgrades_a_frame": {
+      "group": "picture",
+      "label": "Texture upgrades a frame",
+      "values": [
+        "1",
+        "2",
+        "5",
+        "10",
+        "20",
+        "40"
+      ],
+      "alias": "max_tex_upgrades_per_frame",
+      "about": "How many streamed texture detail levels the title upgrades each frame. Higher lets the streamer work through detail sooner and uses more card memory and GPU time; lower uses less.",
+      "ro": "Actualizări de texturi pe cadru"
+    },
+    "texture_streaming_quality": {
+      "group": "untested",
+      "label": "Texture streaming quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of texture streaming.",
+      "ro": "Calitatea încărcării texturilor"
+    },
+    "lens_flares_screen_res_div_exponent": {
+      "group": "untested",
+      "label": "Lens flare resolution shift",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "about": "Resolution of lens flares, as a power-of-two division of the screen.",
+      "ro": "Rezoluția reflexiilor lentilei"
+    },
+    "people_texture_limit": {
+      "group": "untested",
+      "label": "People texture limit",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "alias": "ped_max_texture_quality",
+      "about": "Highest texture quality of people.",
+      "ro": "Limită texturi personaje"
+    },
+    "people_props_texture_limit": {
+      "group": "untested",
+      "label": "People props texture limit",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "alias": "ped_prop_max_texture_quality",
+      "about": "Highest texture quality of people's props.",
+      "ro": "Limită texturi accesorii"
+    },
+    "pom_quality": {
+      "group": "untested",
+      "label": "Parallax occlusion quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of parallax occlusion mapping.",
+      "ro": "Calitatea ocluziei de paralaxă"
+    },
+    "rt_directional_shadows": {
+      "group": "untested",
+      "label": "Ray-traced sun shadows",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Ray-traced shadows of the sun.",
+      "ro": "Umbre solare prin trasarea razelor"
+    },
+    "rt_local_shadows": {
+      "group": "untested",
+      "label": "Ray-traced local shadows",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Ray-traced shadows of local lights.",
+      "ro": "Umbre locale prin trasarea razelor"
+    },
+    "rt_lod_light_shadows": {
+      "group": "untested",
+      "label": "Ray-traced distant lights",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Ray-traced shadows of distant lights.",
+      "ro": "Lumini îndepărtate prin trasarea razelor"
+    },
+    "rt_dynamic_shadows": {
+      "group": "untested",
+      "label": "Ray-traced moving shadows",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Ray-traced shadows of moving objects.",
+      "ro": "Umbre dinamice prin trasarea razelor"
+    },
+    "shadow_alpha_shadow_quality": {
+      "group": "untested",
+      "label": "See-through shadow quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of shadows of see-through surfaces.",
+      "ro": "Calitatea umbrelor transparente"
+    },
+    "shadow_alpha_tinted_shadows": {
+      "group": "untested",
+      "label": "Tinted see-through shadows",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Tinted shadows of see-through surfaces.",
+      "ro": "Umbre transparente colorate"
+    },
+    "shadow_grass_shadows": {
+      "group": "untested",
+      "label": "Grass shadows",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of grass shadows.",
+      "ro": "Umbrele ierbii"
+    },
+    "shadow_long_shadows": {
+      "group": "untested",
+      "label": "Long shadows",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Long shadows.",
+      "ro": "Umbre lungi"
+    },
+    "shadow_particle_shadows": {
+      "group": "untested",
+      "label": "Particle shadows",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Shadows of particles.",
+      "ro": "Umbrele particulelor"
+    },
+    "shadow_soft_shadows": {
+      "group": "untested",
+      "label": "Soft shadows",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Soft shadows.",
+      "ro": "Umbre difuze"
+    },
+    "sharpen_intensity": {
+      "group": "untested",
+      "label": "Sharpening strength (adv.)",
+      "values": [
+        "0",
+        "0.25",
+        "0.5",
+        "0.75",
+        "1",
+        "1.25",
+        "1.5",
+        "2"
+      ],
+      "about": "A second sharpening strength, of the advanced part; no reader of it was found.",
+      "ro": "Intensitatea clarității (avansat)"
+    },
+    "ssro_sample_count": {
+      "group": "untested",
+      "label": "Screen-space samples",
+      "values": [
+        "1",
+        "2",
+        "4",
+        "8"
+      ],
+      "about": "Samples of the screen-space reflection and occlusion.",
+      "ro": "Eșantioane în spațiul ecranului"
+    },
+    "transfer_queues_enabled": {
+      "group": "untested",
+      "label": "Transfer queues",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Lets the title use its transfer queues.",
+      "ro": "Cozi de transfer"
+    },
+    "tree_quality": {
+      "group": "untested",
+      "label": "Tree quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of trees.",
+      "ro": "Calitatea copacilor"
+    },
+    "tree_tessellation_enabled": {
+      "group": "untested",
+      "label": "Tree tessellation",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Tessellation of trees.",
+      "ro": "Teselarea copacilor"
+    },
+    "imposter_quality": {
+      "group": "untested",
+      "label": "Imposter quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of imposters (flat stand-ins for distant objects).",
+      "ro": "Calitatea modelelor simplificate"
+    },
+    "vehicle_lod_bias": {
+      "group": "untested",
+      "label": "Vehicle detail bias",
+      "values": [
+        "-1",
+        "-0.5",
+        "0",
+        "0.5",
+        "1"
+      ],
+      "about": "Detail bias of vehicles.",
+      "ro": "Ajustarea detaliilor vehiculelor"
+    },
+    "vehicle_texture_limit": {
+      "group": "untested",
+      "label": "Vehicle texture limit",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "alias": "vehicle_max_texture_quality",
+      "about": "Highest texture quality of vehicles.",
+      "ro": "Limită texturi vehicule"
+    },
+    "vehicle_hd_count": {
+      "group": "untested",
+      "label": "High-detail vehicles",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "6",
+        "8"
+      ],
+      "about": "Vehicles in high detail at once.",
+      "ro": "Vehicule cu detalii ridicate"
+    },
+    "volumetrics_lighting_quality": {
+      "group": "untested",
+      "label": "Volumetric lighting quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the lighting of volumetric effects.",
+      "ro": "Calitatea iluminării volumetrice"
+    },
+    "volumetrics_raymarch_resolution_unclamped": {
+      "group": "untested",
+      "label": "Volumetric full resolution",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Ray marching of volumetric effects at an unclamped resolution.",
+      "ro": "Rezoluție volumetrică completă"
+    },
+    "water_lighting_quality": {
+      "group": "untested",
+      "label": "Water lighting quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the lighting of water.",
+      "ro": "Calitatea iluminării apei"
+    },
+    "water_reflection_res_x": {
+      "group": "untested",
+      "label": "Water reflection width",
+      "values": [
+        "256",
+        "512",
+        "1024",
+        "2048"
+      ],
+      "about": "Width of the water reflection.",
+      "ro": "Lățimea reflexiilor apei"
+    },
+    "water_reflection_res_y": {
+      "group": "untested",
+      "label": "Water reflection height",
+      "values": [
+        "128",
+        "256",
+        "512",
+        "1024"
+      ],
+      "about": "Height of the water reflection.",
+      "ro": "Înălțimea reflexiilor apei"
+    },
+    "water_reflection_ssr": {
+      "group": "untested",
+      "label": "Water screen-space reflection",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Screen-space reflections on water.",
+      "ro": "Reflexii pe apă în spațiul ecranului"
+    },
+    "water_simulation_quality": {
+      "group": "untested",
+      "label": "Water simulation quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the water simulation.",
+      "ro": "Calitatea simulării apei"
+    },
+    "water_surface_wave_sim_quality": {
+      "group": "untested",
+      "label": "Water wave simulation",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the water surface wave simulation.",
+      "ro": "Simularea valurilor"
+    },
+    "water_tessellation_quality": {
+      "group": "untested",
+      "label": "Water tessellation",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Tessellation of water.",
+      "ro": "Teselarea apei"
+    },
+    "weapon_texture_limit": {
+      "group": "untested",
+      "label": "Weapon texture limit",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "alias": "weapon_max_texture_quality",
+      "about": "Highest texture quality of weapons.",
+      "ro": "Limită texturi arme"
+    },
+    "world_height_shadow_quality": {
+      "group": "untested",
+      "label": "Height-map shadow quality",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "about": "Quality of the world height-map shadows.",
+      "ro": "Calitatea umbrelor hărții de înălțime"
+    },
+    "map_msaa": {
+      "group": "untested",
+      "label": "Map multisampling",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Multisampling of the map.",
+      "ro": "Eșantionare multiplă a hărții"
+    },
+    "vrs_enabled": {
+      "group": "untested",
+      "label": "Variable-rate shading",
+      "values": [
+        "off",
+        "on"
+      ],
+      "about": "Variable-rate shading.",
+      "ro": "Umbrire cu rată variabilă"
+    },
+    "timecycle_quality": {
+      "group": "untested",
+      "label": "Time-of-day quality",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "ultra"
+      ],
+      "about": "Quality of the time-of-day effects.",
+      "ro": "Calitatea ciclului zilnic"
+    },
+    "texture_level_bias": {
+      "group": "untested",
+      "label": "Texture level bias",
+      "values": [
+        "-2",
+        "-1",
+        "-0.5",
+        "0",
+        "0.5",
+        "1"
+      ],
+      "alias": "manual_mip_bias",
+      "about": "Texture level bias added by hand (below 0 sharper, above 0 blurrier).",
+      "ro": "Ajustarea nivelului texturilor"
+    }
+  }
+}

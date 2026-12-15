@@ -269,6 +269,7 @@ fn start_session_link<'s>(log: &'s log::Log, s: &'s std::thread::Scope<'s, '_>, 
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| format!("player-{}", std::process::id() % 10_000));
     let mut cfg = vicemp_client_core::ClientConfig::new(&name);
+    cfg.password = std::env::var("VICEMP_SESSION_PASSWORD").unwrap_or_default();
     cfg.game_build = vicemp_vodka_adapter::pe::parse_image_name(image_name)
         .and_then(|hex| vicemp_protocol::parse_build_id(&hex))
         .unwrap_or([0; 8]);

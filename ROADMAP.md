@@ -131,10 +131,29 @@ protocol; Ctrl+C handling; long-run soak tests.
       session code over loopback and the simulated network; the plugin's channel has not run in
       the game yet
 
+## Current parallel track: portable Tauri launcher
+
+The Windows prototype may ship independently of in-game acceptance. Start with saved servers,
+live queries, local Vodka and LarpCity build installation, PortWatch metadata and isolated
+launch through the test wrapper. The preview also includes LAN discovery, Quick join,
+passwords, key pinning, local hosting and launch history. Loopback and dry runs are tested.
+Tauri 2 and Rust now host the React UI, with portable WebView2 storage, a local host console,
+profile appearance, partial Romanian translation, runtime switching and a standalone EXE.
+LAN discovery across machines and game compatibility still require verification.
+
+The launcher may read a configured HTTPS directory and update only its own verified,
+same-signer executable. Runner installation remains local. The preview includes first-run
+setup, graphics profiles, native hardware checks, session monitoring and cache recovery.
+Remaining checks include live signed release and rollback, directory interoperability,
+translation review and measured performance. Server-side work includes metadata, queues,
+permissions, scheduler and recovery tests. Chat, scoreboard, voice and additional sync
+require their own game-boundary evidence. Friends, join codes and community listings
+depend on the later service milestone.
+
 ## Later, only when the above holds
 
 Optional master server (direct connect stays first-class), vehicles and more entity kinds as
-capabilities are verified, launcher (Tauri). The launcher is portable like the rest of ViceMP:
+capabilities are verified. The launcher is portable like the rest of ViceMP:
 its own settings beside it, never editing the Vodka launcher's settings or folders (D9), and
 an import of a player's Vodka / LarpCity settings by copying, as `scripts/import-settings.ps1` does. Not planned: gameplay systems in the platform
 itself (roleplay, economy, jobs, inventory, progression), official-service integration.

@@ -1,0 +1,178 @@
+<Window xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ Title="ViceMP   /   Portable" Width="1190" Height="800" MinWidth="1090" MinHeight="760"
+ Background="#10101B" Foreground="#F6F4F9" FontFamily="Segoe UI" FontSize="14" WindowStartupLocation="CenterScreen">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#30354A"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="14,9"/>
+   <Setter Property="Margin" Value="0,0,6,0"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Name="Surface" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".78"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value=".4"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="TextBox">
+   <Setter Property="Background" Value="#10121B"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="CaretBrush" Value="White"/><Setter Property="BorderBrush" Value="#393E54"/>
+   <Setter Property="Padding" Value="9,7"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+  </Style>
+  <Style TargetType="RadioButton"><Setter Property="Foreground" Value="White"/><Setter Property="Margin" Value="0,0,20,0"/></Style>
+
+  <Style TargetType="CheckBox"><Setter Property="Foreground" Value="#D8D8EB"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,0,18,0"/></Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="#FF9381"/><Setter Property="Foreground" Value="#191329"/><Setter Property="FontWeight" Value="Bold"/>
+  </Style>
+ </Window.Resources>
+ <DockPanel Margin="30,18,30,18">
+  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+   <Image Name="Logo" Width="40" Height="40"/>
+   <TextBlock Margin="10,0,42,0" FontSize="26" FontWeight="Bold" VerticalAlignment="Center">ViceMP</TextBlock>
+   <Button Name="Website" Content="PortWatch  &#x2197;" DockPanel.Dock="Right" Background="Transparent"/>
+   <Button Name="PlayTab" Content="Servers"/>
+   <Button Name="HostTab" Content="Host a server"/>
+   <Button Name="SetupTab" Content="Player setup"/>
+   <Button Name="ActivityTab" Content="Activity"/>
+   <TextBlock Name="Identity" Foreground="#ACAAC4" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="12,0"/>
+  </DockPanel>
+  <TextBox Name="Log" DockPanel.Dock="Bottom" Margin="0,14,0,0" Height="68" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="13" Foreground="#B0DAD9" Text="Add an address or find servers on your local network."/>
+  <Grid>
+   <DockPanel Name="PlayView">
+    <Border DockPanel.Dock="Top" CornerRadius="10" Height="122" Margin="0,0,0,16" ClipToBounds="True">
+     <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0.5"><GradientStop Color="#261E48" Offset="0"/><GradientStop Color="#653B80" Offset=".52"/><GradientStop Color="#EB777E" Offset="1"/></LinearGradientBrush></Border.Background>
+     <Grid>
+      <Viewbox Stretch="Fill"><Canvas Width="1040" Height="142" ClipToBounds="True">
+       <Ellipse Canvas.Left="670" Canvas.Top="14" Width="134" Height="134" Fill="#FFCB99"/>
+       <Path Stroke="#F89B84" StrokeThickness="4" Data="M669,68 h138 M669,79 h138 M669,90 h138 M669,101 h138"/>
+       <Path Fill="#513462" Data="M0,125 v-12 h18 v12 Z M21,125 v-43 h35 v43 Z M59,125 v-25 h18 v25 Z M80,125 v-56 h35 v56 Z M118,125 v-38 h18 v38 Z M139,125 v-20 h35 v20 Z M177,125 v-51 h18 v51 Z M198,125 v-33 h35 v33 Z M236,125 v-15 h18 v15 Z M257,125 v-46 h35 v46 Z M295,125 v-28 h18 v28 Z M316,125 v-59 h35 v59 Z M354,125 v-41 h18 v41 Z M375,125 v-23 h35 v23 Z M413,125 v-54 h18 v54 Z M434,125 v-36 h35 v36 Z M472,125 v-18 h18 v18 Z M493,125 v-49 h35 v49 Z M531,125 v-31 h18 v31 Z M552,125 v-13 h35 v13 Z M590,125 v-86 h18 v86 Z M611,125 v-26 h35 v26 Z M649,125 v-57 h18 v57 Z M670,125 v-39 h35 v39 Z M708,125 v-63 h18 v63 Z M729,125 v-52 h35 v52 Z M767,125 v-34 h18 v34 Z M788,125 v-16 h35 v16 Z M826,125 v-47 h18 v47 Z M847,125 v-29 h35 v29 Z M885,125 v-60 h18 v60 Z M906,125 v-42 h35 v42 Z M944,125 v-24 h18 v24 Z M965,125 v-55 h35 v55 Z M1003,125 v-37 h18 v37 Z M1024,125 v-19 h35 v19 Z "/>
+       <Path Fill="#281D44" Data="M0,111 L400,118 560,112 629,128 832,114 980,103 1040,108 V142 H0 Z"/>
+       <Path Stroke="#FEA49E" StrokeThickness="2" Data="M600,131 h136 M698,136 h90 M731,127 h121 M493,126 h96"/>
+       <Path Fill="#201935" Data="M926,142 Q925,83 955,36 Q939,83 940,142 Z M955,36 Q896,-3 866,48 Q904,22 955,36 Q899,30 890,82 Q921,44 955,36 Q922,63 946,94 Q940,59 955,36 Q978,54 994,85 Q1003,49 955,36 Q995,22 1038,48 Q1009,0 955,36 Q971,6 1004,-4 Q960,-5 955,36 Q954,0 908,-3 Q940,15 955,36"/>
+       <Rectangle Width="640" Height="142"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#211B43" Offset="0"/><GradientStop Color="#00211B43" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
+      </Canvas></Viewbox>
+      <StackPanel Margin="26,0" VerticalAlignment="Center">
+       <TextBlock FontWeight="Bold" FontSize="34" Text="Find your server"/>
+       <TextBlock Name="Summary" Margin="0,4,0,0" Foreground="#F6DFED"/>
+      </StackPanel>
+     </Grid>
+    </Border>
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+     <Button Name="Quick" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Quick join" Margin="10,0,0,0"/>
+     <Button Name="Refresh" DockPanel.Dock="Right" Content="Refresh"/>
+     <Button Name="Lan" DockPanel.Dock="Right" Content="Find LAN"/>
+     <Button Name="Add" DockPanel.Dock="Right" Content="Add server" Margin="6,0,22,0"/>
+     <TextBox Name="Address" DockPanel.Dock="Right" Text="127.0.0.1:7788" Width="195" ToolTip="Host and port"/>
+     <TextBlock VerticalAlignment="Center" Margin="0,0,10,0">Search</TextBlock>
+     <TextBox Name="Search" Margin="0,0,24,0" ToolTip="Server name or address"/>
+    </DockPanel>
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+     <CheckBox Name="Stars">Favorites</CheckBox><CheckBox Name="OpenOnly">Has space</CheckBox><CheckBox Name="PublicOnly">No password</CheckBox>
+     <CheckBox Name="Compatible">My protocol</CheckBox><CheckBox Name="Auto">Refresh every 30s</CheckBox>
+     <Button Name="Sort" Content="Sort by address" HorizontalAlignment="Right" Padding="12,6"/>
+    </DockPanel>
+    <Border DockPanel.Dock="Right" Width="340" CornerRadius="8" Background="#202035" Padding="18" Margin="16,0,0,0">
+     <DockPanel>
+      <TextBlock DockPanel.Dock="Top" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,12">Server details</TextBlock>
+      <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+       <Button Name="Check" Content="Dry run"/>
+       <Button Name="Join" Margin="0" Style="{StaticResource Primary}" Padding="16,10" Content="Join server"/>
+      </DockPanel>
+      <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
+       <Button Name="Star" Content="Favorite"/><Button Name="Copy" Content="Copy IP"/><Button Name="Forget" Content="Remove"/>
+      </StackPanel>
+      <Expander DockPanel.Dock="Bottom" Header="Password and server key" Foreground="#E2DFEE" Margin="0,4,0,0">
+       <Grid Margin="0,4,0,0">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,4,0"><TextBlock FontSize="12" Text="Password"/><PasswordBox Name="Secret" ToolTip="Optional server password, never saved" Padding="6" Background="#141423" Foreground="White" BorderBrush="#414158"/></StackPanel>
+        <StackPanel Grid.Column="1"><TextBlock FontSize="12" Text="Public key"/><TextBox Name="Pin" Padding="6" ToolTip="Optional trusted 64-digit public key for the selected address" MaxLength="64"/></StackPanel>
+       </Grid>
+      </Expander>
+      <TextBox Name="Details" Background="Transparent" BorderThickness="0" Padding="0" IsReadOnly="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+     </DockPanel>
+    </Border>
+    <Grid>
+     <ListBox Name="Servers" Background="#191929" BorderThickness="0" Foreground="White" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+       <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+        <Border Name="Row" Background="#191929" Padding="16,13" BorderThickness="3,0,0,0" BorderBrush="Transparent"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#29273F"/></Trigger>
+         <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#37304C"/><Setter TargetName="Row" Property="BorderBrush" Value="#FF9381"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Setter.Value></Setter>
+      </Style></ListBox.ItemContainerStyle>
+      <ListBox.ItemTemplate><DataTemplate>
+       <DockPanel>
+        <TextBlock DockPanel.Dock="Right" Text="{Binding Ping}" Width="82" Foreground="#91E5D2" TextAlignment="Right" VerticalAlignment="Center"/>
+        <TextBlock DockPanel.Dock="Right" Text="{Binding Slots}" Width="110" TextAlignment="Right" VerticalAlignment="Center"/>
+        <StackPanel><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="16"/>
+         <TextBlock Text="{Binding Address}" Foreground="#C0BED5" Margin="0,3,0,0"/></StackPanel>
+       </DockPanel>
+      </DataTemplate></ListBox.ItemTemplate>
+     </ListBox>
+     <TextBlock Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#CAC8DA" Text="No matches. Change filters or add a server."/>
+    </Grid>
+   </DockPanel>
+   <ScrollViewer Name="SetupView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+    <StackPanel MaxWidth="610" Margin="0,24">
+     <TextBlock FontSize="32" FontWeight="SemiBold" Text="Player setup"/>
+     <TextBlock Margin="0,14,0,6" Foreground="#AFB9D2">Display name</TextBlock>
+     <TextBox Name="Player" MaxLength="32" Text="Player"/>
+     <TextBlock Margin="0,17,0,9" Foreground="#AFB9D2">Runtime</TextBlock>
+     <StackPanel Orientation="Horizontal"><RadioButton Name="Vodka" IsChecked="True">Vodka</RadioButton><RadioButton Name="City">LarpCity</RadioButton></StackPanel>
+     <TextBlock Name="Runtime" TextWrapping="Wrap" Foreground="#9BE4D6" Margin="0,9"/>
+     <DockPanel Margin="0,0,0,8">
+      <Button DockPanel.Dock="Right" Name="Activate" Content="Use build" Margin="8,0,0,0"/>
+      <ComboBox Name="Versions" Padding="8" ToolTip="Installed ZIPs by SHA-256 prefix. Select an earlier one to roll back."/>
+     </DockPanel>
+     <TextBlock Margin="0,4,0,6" Foreground="#AFB9D2">Expected ZIP SHA-256 (optional)</TextBlock>
+     <TextBox Name="Digest" MaxLength="64" Margin="0,0,0,8"/>
+     <StackPanel Orientation="Horizontal"><Button Name="Install" Content="Install local ZIP"/><Button Name="Detect" Content="Auto-detect"/></StackPanel>
+     <TextBlock Margin="0,17,0,6" Foreground="#AFB9D2">Game folder</TextBlock>
+     <DockPanel><Button DockPanel.Dock="Right" Name="Browse" Margin="5,0,0,0" Content="..."/><TextBox Name="Game"/></DockPanel>
+      <TextBlock Margin="0,16,0,6" Text="Expected game build for Quick join (16 hex digits)"/>
+      <TextBox Name="Build" MaxLength="16" Text="b99f876b74d4a77f"/>
+      <TextBlock TextWrapping="Wrap" Margin="0,8" Foreground="#AFB9D2">Defaults to the reference build in server.toml. Check your own build before joining.</TextBlock>
+     <Button Name="Save" Margin="0,12,0,18" Content="Save profile"/>
+     <Separator Background="#393E54"/>
+     <Button Name="News" Margin="0,14,0,8" Content="Check PortWatch"/>
+     <TextBlock Name="Feed" Foreground="#AFB9D2" TextWrapping="Wrap" Text="Read project listings from PortWatch. Runtime packages stay local."/>
+
+
+    </StackPanel>
+   </ScrollViewer>
+   <StackPanel Name="HostView" Visibility="Collapsed" MaxWidth="600" Margin="0,24">
+    <TextBlock FontSize="32" FontWeight="Bold">Host a server</TextBlock>
+    <TextBlock TextWrapping="Wrap" Margin="0,10,0,22" Foreground="#C0BED5">Start a dedicated ViceMP server on this PC. Local mode accepts only loopback connections. LAN mode listens on all IPv4 interfaces and may be reachable beyond your network.</TextBlock>
+    <TextBlock Margin="0,8">Server name</TextBlock><TextBox Name="HostName" Text="ViceMP Local" MaxLength="64"/>
+    <TextBlock Margin="0,8">UDP port</TextBlock><TextBox Name="Port" Text="7788" MaxLength="5"/>
+    <TextBlock Margin="0,8">Player limit</TextBlock><TextBox Name="Capacity" Text="32" MaxLength="4"/>
+    <TextBlock Margin="0,8">Session password (optional, never saved)</TextBlock>
+    <PasswordBox Name="HostPassword" Padding="8" Background="#141423" Foreground="White" BorderBrush="#414158"/>
+    <CheckBox Name="Share" Margin="0,22">Allow network connections</CheckBox>
+    <StackPanel Orientation="Horizontal"><Button Name="StartHost" Style="{StaticResource Primary}" Content="Start server"/><Button Name="StopHost" Content="Stop server"/><Button Name="HostLog" Content="Read log"/></StackPanel>
+    <TextBlock Name="HostState" Margin="0,18" TextWrapping="Wrap"/>
+   </StackPanel>
+   <DockPanel Name="ActivityView" Visibility="Collapsed" Margin="0,24">
+    <TextBlock DockPanel.Dock="Top" FontSize="32" FontWeight="Bold">Server lists</TextBlock>
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,12,0,8">
+     <Button Name="ImportList" Content="Import addresses"/>
+     <Button Name="ExportList" Content="Export favorites"/>
+     <Button Name="Diagnostics" Content="Check setup"/>
+    </StackPanel>
+    <TextBlock DockPanel.Dock="Top" Foreground="#C0BED5" Margin="0,0,0,24">Share a text file with one host:port per line. Only import lists you trust.</TextBlock>
+    <TextBlock DockPanel.Dock="Top" FontSize="24" FontWeight="Bold">Recent launches</TextBlock>
+    <TextBlock DockPanel.Dock="Top" Margin="0,10,0,18" Foreground="#C0BED5">Launch requests only. A successful connection needs confirmation in the client log.</TextBlock>
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,12,0,0">
+     <Button Name="Replay" Content="Select server"/><Button Name="ClientLog" Content="Read client log"/><Button Name="ClearHistory" Content="Clear history"/>
+    </StackPanel>
+    <ListBox Name="History" Background="#191929" Foreground="White" FontSize="16" Padding="14" BorderThickness="0" DisplayMemberPath="Title"/>
+   </DockPanel>
+  </Grid>
+ </DockPanel>
+</Window>

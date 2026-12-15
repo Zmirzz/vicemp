@@ -39,14 +39,26 @@
 #                        it would use a bindings.ini beside vodka.exe
 # Not applied: the MFG unlocker (the launcher writes a file beside vodka.exe for it).
 [CmdletBinding()]
-param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name, [string]$ServerKey, [switch]$ClientScripts)
+param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name, [string]$ServerKey, [switch]$ClientScripts, [switch]$LarpCity)
 
 $ErrorActionPreference = 'Stop'
 function Fail([string]$msg) { Write-Host "vodka-test: $msg" -ForegroundColor Red; exit 1 }
 if ($ClientScripts -and -not $Server) { Fail '-ClientScripts needs -Server host:port' }
 
 $repo = Split-Path -Parent $PSScriptRoot
-if (-not $Portable) { $Portable = if ($env:VICEMP_PORTABLE) { $env:VICEMP_PORTABLE } else { Join-Path $repo 'portable' } }
+$portableRoot = Join-Path $repo 'portable'
+if ($repo -match '\\portable\\app\\[0-9a-f]{20}$') {
+    $portableRoot = Split-Path -Parent (Split-Path -Parent $repo)
+}
+if ($LarpCity) {
+    # Only use a fresh launcher installation. Never stage mods in an existing Larp folder.
+    $Portable = Join-Path $portableRoot 'larpcity'
+    $pattern = '\A' + [regex]::Escape($Portable) + '\\(?:versions\\[0-9a-f]{16}\\)?bin\\larp\.exe\z'
+    if ($env:VODKA_EXE -notmatch $pattern) {
+        Fail 'Use the launcher to install LarpCity into portable\larpcity first.'
+    }
+}
+if (-not $Portable) { $Portable = if ($env:VICEMP_PORTABLE) { $env:VICEMP_PORTABLE } else { $portableRoot } }
 $Portable = [IO.Path]::GetFullPath($Portable)
 $launcherRoot = Join-Path $env:APPDATA 'app.skuza.vodka'
 if ($Portable.TrimEnd('\').StartsWith($launcherRoot.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
@@ -56,7 +68,7 @@ if ($Portable.TrimEnd('\').StartsWith($launcherRoot.TrimEnd('\'), [StringCompari
 # ---- the Vodka launcher's settings, read only --------------------------------------------
 $imported = Join-Path $Portable 'launch.json'
 $cfgFile = if (Test-Path -LiteralPath $imported) { $imported } else { Join-Path $launcherRoot 'launcher-config.json' }
-$cfg = if (Test-Path -LiteralPath $cfgFile) { Get-Content -Raw -LiteralPath $cfgFile | ConvertFrom-Json } else { $null }
+$cfg = if (!$LarpCity -and (Test-Path -LiteralPath $cfgFile)) { Get-Content -Raw -LiteralPath $cfgFile | ConvertFrom-Json } else { $null }
 if ($cfg) { Write-Host "Options:    $cfgFile (read only)" }
 function Opt($section, [string]$name, $default) {
     if ($section -and ($section.PSObject.Properties.Name -contains $name) -and $null -ne $section.$name) { $section.$name } else { $default }
@@ -84,6 +96,15 @@ if (-not $NoScriptHook -and -not (Test-Path -LiteralPath (Join-Path $shvi 'Scrip
 
 # ---- portable folders --------------------------------------------------------------------
 $data = Join-Path $Portable 'data'; $cache = Join-Path $Portable 'cache'; $mods = Join-Path $Portable 'mods'
+if ($LarpCity) {
+    # LarpCity scans the selected build's root for mods. User data stays stable across versions.
+    $mods = Join-Path (Split-Path -Parent $root) 'mods'
+    foreach ($dir in $Portable, (Join-Path $Portable 'versions'), (Split-Path -Parent $root), $root, $mods) {
+        if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Fail "refusing linked runtime path: $dir"
+        }
+    }
+}
 $bindings = Join-Path $Portable 'bindings.ini'
 $marker = Join-Path $data 'vicemp-test-data.txt'   # the plugin refuses multiplayer without it
 if (-not $DryRun) {
@@ -116,8 +137,17 @@ $envs.LARP_GAME_DIR = $game
 $envs.LARP_CACHE_DIR = $cache
 $shaderReplace = Opt $paths 'shaderReplace' ''
 if (-not $shaderReplace) { $shaderReplace = Join-Path $root 'shader-replace' }
-if (-not (Test-Path -LiteralPath $shaderReplace -PathType Container)) { Fail "missing shader-replace folder: $shaderReplace" }
-$envs.LARP_SHADER_REPLACE = $shaderReplace
+if ($LarpCity) {
+    # larpcity/larp 3c9c2d9 apps/larp/src/mods.rs load_mods and docs/environment-variables.md
+    $envs.LOCALAPPDATA = Join-Path $Portable 'local'
+    $envs.LARP_CONTROLS_INI = Join-Path $Portable 'controls.ini'
+} else {
+    if ($root -ieq (Join-Path $portableRoot 'vodka') -or $root.StartsWith((Join-Path $portableRoot 'vodka\'), [StringComparison]::OrdinalIgnoreCase)) {
+        $shaderReplace = Join-Path $root 'shader-replace'
+    }
+    if (-not (Test-Path -LiteralPath $shaderReplace -PathType Container)) { Fail "missing shader-replace folder: $shaderReplace" }
+    $envs.LARP_SHADER_REPLACE = $shaderReplace
+}
 $envs.LARP_DATA_DIR = $data
 function RuntimeDir([string]$sub, [string[]]$markers) {
     foreach ($dir in (Join-Path $root $sub), (Join-Path (Join-Path $game 'bin') $sub)) {
@@ -206,7 +236,9 @@ foreach ($pair in @(@('mipBias', 'LARP_MIP_BIAS'), @('keptMipsMb', 'LARP_KEPT_MI
 }
 
 # ---- arguments --------------------------------------------------------------------------
-$argv = @('run', $gameExe, '--execute', '--console', (Opt $launch 'console' 'series-s'))
+$console = Opt $launch 'console' 'series-s'
+if ($env:VICEMP_CONSOLE -in 'series-s','series-x') { $console = $env:VICEMP_CONSOLE }
+$argv = @('run', $gameExe, '--execute', '--console', $console)
 foreach ($pair in @(@('streamBudget', '--stream-budget'), @('cardBudget', '--card-budget'))) {
     $v = Opt $launch $pair[0] $null
     if ($null -ne $v -and "$v" -ne '') { $argv += $pair[1], [string]$v }
@@ -219,10 +251,10 @@ foreach ($k in 'LARP_DATA_DIR', 'LARP_CACHE_DIR', 'LARP_MODS_DIR', 'LARP_MNK_BIN
     if ($envs.Contains($k) -and -not ([IO.Path]::GetFullPath($envs[$k])).StartsWith($Portable, [StringComparison]::OrdinalIgnoreCase)) { Fail "internal error: $k is outside the portable folder" }
 }
 
-Write-Host "Vodka:      $vodka"
+Write-Host "Runtime:    $vodka"
 Write-Host "Game:       $game"
 Write-Host "Portable:   $Portable  (data, cache, mods, bindings.ini$(if (-not (Test-Path -LiteralPath $bindings)) { ': Vodka will create defaults' }))"
-Write-Host "Command:    vodka.exe $($argv -join ' ')"
+Write-Host "Command:    $([IO.Path]::GetFileName($vodka)) $($argv -join ' ')"
 foreach ($k in $envs.Keys) { Write-Host ("  {0}={1}" -f $k, $envs[$k]) }
 if ($DryRun) { Write-Host 'Dry run: nothing started, nothing written.'; exit 0 }
 

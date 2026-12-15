@@ -1,0 +1,17 @@
+{
+  "name": "vicemp-launcher",
+  "private": true,
+  "version": "0.3.0",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "lucide-react": "1.66.0",
+    "@tauri-apps/api": "2.12.4"
+  },
+  "devDependencies": {
+    "vite": "8.3.5"
+  }
+}

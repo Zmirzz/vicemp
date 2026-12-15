@@ -3,7 +3,23 @@
 ViceMP is GPL-3.0-or-later (`LICENSE`). This file lists every piece of code adapted from
 another project, and every project used as a reference without taking code.
 
+## Launcher design references (no code copied)
+
+See [the feature inventory](docs/launcher.md) for ReVIved-MP, AmericasLauncher, FiveM,
+SA-MP, PortWatch and the LarpCity runtime source references.
+
 ## Code adapted into ViceMP
+
+The launcher's `apps/launcher/src/settings.json` contains runner UI metadata only
+(INI keys, sections, labels, selectable strings and legacy key aliases). Sources are
+`crates/larp-game/src/settings.rs` in both GPL-3.0 projects below.
+
+- [Vodka](https://github.com/skuza-oss/vodka/blob/ad61e45734ef790fe2de3f16e425eb566e48fc2d/crates/larp-game/src/settings.rs)
+  at `ad61e45734ef790fe2de3f16e425eb566e48fc2d`. As in `launcher/src-tauri/src/settings.rs`,
+  the INI editor excludes launch-only and hidden entries.
+- [LarpCity](https://github.com/larpcity/larp/blob/3c9c2d91832adafb3d9b4cf4d9862a4641aec44b/crates/larp-game/src/settings.rs)
+  at `3c9c2d91832adafb3d9b4cf4d9862a4641aec44b`. Section names and comment syntax
+  follow `crates/larp-hle/src/settings/file.rs` at that revision.
 
 From **ReVIvedMP** (GPL-3.0-or-later), commit `60ea182faa435df8e221008595c40b3746dcb779`.
 Each file below names its origin in its module comment.
