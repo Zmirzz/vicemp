@@ -220,6 +220,33 @@ fn players_take_weapons_by_number_with_a_cooldown() {
 }
 
 #[test]
+fn the_console_weapon_test_gives_every_listed_weapon_in_turn() {
+    let (mut sim, _) = freeroam("weapon-test");
+    sim.console("weapons test 2");
+    sim.run_for(6 * S + S / 2);
+    assert_eq!(sim.clients[1].game.weapons, [(0x5595_784F, 1)], "the first after 6 s");
+    sim.run_for(45 * 6 * S);
+    let given: Vec<u32> = sim.clients[1].game.weapons.iter().map(|w| w.0).collect();
+    assert_eq!(given.len(), 46, "every listed weapon once");
+    assert_eq!(given[4], 0x9B87_7501);
+    assert_eq!(*given.last().unwrap(), 0xF2FB_85F4, "in list order");
+    sim.run_for(12 * S);
+    assert_eq!(sim.clients[1].game.weapons.len(), 46, "and then it stops");
+    assert!(sim.clients[0].game.weapons.is_empty(), "only the player under test");
+
+    // Stopped at the console, and by the player leaving.
+    sim.console("weapons test 1");
+    sim.run_for(13 * S);
+    sim.console("weapons stop");
+    sim.run_for(12 * S);
+    assert_eq!(sim.clients[0].game.weapons.len(), 2);
+    sim.console("weapons test 2");
+    sim.quit(1);
+    sim.run_for(12 * S);
+    assert_eq!(sim.server.player_count(), 1, "the test ended with the player; the server carries on");
+}
+
+#[test]
 fn private_messages_and_the_player_list() {
     let (mut sim, _) = freeroam("pm");
     assert_eq!(ask(&mut sim, 0, "/pm bob see you at the pier"), ["(pm to Bob) see you at the pier"]);

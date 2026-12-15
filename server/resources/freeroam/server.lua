@@ -13,7 +13,7 @@
 --   4. Player state    playerJoin / playerLeave
 --   5. Combat          playerHit (veto), playerDeath
 --   6. Commands        vicemp.playerCommand (/help, /go, /goto, /weapon, ...)
---   7. Console         vicemp.command (loc add / remove / list)
+--   7. Console         vicemp.command (loc add / remove / list, weapons test)
 --   8. For others      vicemp.export, vicemp.emit
 --
 -- Start it with `start freeroam` at the server console, or add "freeroam" to [resources] start
@@ -474,6 +474,50 @@ vicemp.command("loc", function(sub, name, who)
         vicemp.log("removed " .. key)
     else
         vicemp.log("loc list | loc add <name> <player id> | loc remove <name>")
+    end
+end)
+
+-- `weapons test <player id>`: gives that player every listed weapon, one every 6 s, to find out
+-- which hashes the game accepts. The answers are in the player's own game log, one line per
+-- weapon about 5 s after it was given ("weapon 0x...: the player has it" or "does not have it"):
+-- the server never learns them. `weapons stop` ends a test.
+local WEAPON_TEST_STEP_MS = 6000
+local weapon_test = nil  -- { id, next, timer }
+
+local function stop_weapon_test(why)
+    if not weapon_test then return end
+    vicemp.clearTimer(weapon_test.timer)
+    vicemp.log(("weapon test for player %d stopped at %d of %d: %s"):format(weapon_test.id, weapon_test.next - 1, #weapons, why))
+    weapon_test = nil
+end
+
+vicemp.command("weapons", function(sub, who)
+    if sub == "test" then
+        local p = vicemp.player(tonumber(who) or -1)
+        if not p then return vicemp.log("weapons test <player id>: no such player") end
+        if #weapons == 0 then return vicemp.log("no weapons listed in [config] weapons") end
+        stop_weapon_test("a new test started")
+        weapon_test = { id = p.id, next = 1 }
+        weapon_test.timer = vicemp.setInterval(WEAPON_TEST_STEP_MS, function()
+            local t = weapon_test
+            if not t then return end
+            if not vicemp.player(t.id) then return stop_weapon_test("the player left") end
+            local h = weapons[t.next]
+            vicemp.giveWeapon(t.id, h, 1)
+            vicemp.log(("weapon test %d/%d: gave %s to %s"):format(t.next, #weapons, h, name_of(t.id)))
+            t.next = t.next + 1
+            if t.next > #weapons then
+                vicemp.clearTimer(t.timer)
+                weapon_test = nil
+                vicemp.log("weapon test done: the answers are in the player's game log")
+            end
+        end)
+        vicemp.log(("weapon test: %d weapons for %s, one every %d s (about %d min)"):format(
+            #weapons, p.name, WEAPON_TEST_STEP_MS / 1000, math.ceil(#weapons * WEAPON_TEST_STEP_MS / 60000)))
+    elseif sub == "stop" then
+        if weapon_test then stop_weapon_test("stopped at the console") else vicemp.log("no weapon test running") end
+    else
+        vicemp.log("weapons test <player id> | weapons stop")
     end
 end)
 

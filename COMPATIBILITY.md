@@ -2,6 +2,8 @@
 
 What runs where, and what has been verified, with how. A capability is listed as verified only
 with a reproducible test and a recorded result. Nothing game-side is verified yet.
+[docs/testing/in-game-session.md](docs/testing/in-game-session.md) lists one session on one PC
+that would settle most of the rows still open.
 
 ## 1. Game builds
 
