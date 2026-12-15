@@ -192,6 +192,7 @@ mod tests {
         .args(["-NoProfile", "-NonInteractive", "-Command", VERIFY])
         .env("VMP_EXE", path)
         .env_remove("VMP_NEXT")
+        .env_remove("PSModulePath") // as cmd() does for every child
         .output()
         .unwrap();
         let stderr = String::from_utf8_lossy(&result.stderr);

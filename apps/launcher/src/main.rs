@@ -72,9 +72,17 @@ fn prepare() -> Result<fs::File> {
     safe(&base().join("webview"))?;
     Ok(file)
 }
+/// Every child process. `PSModulePath` is cleared because Windows PowerShell 5.1 (the launcher's
+/// scripts and `vodka-test.cmd`) cannot load its own modules from a PowerShell 7 module path, which
+/// it inherits when ViceMP is started from PowerShell 7 (`Get-AuthenticodeSignature` then fails
+/// with CouldNotAutoloadMatchingModule); without it, 5.1 builds its default path.
 fn cmd(path: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new(path);
-    c.creation_flags(0x08000000).current_dir(root()).env_remove("VICEMP_SESSION_PASSWORD").env_remove("VICEMP_HOST_PASSWORD");
+    c.creation_flags(0x08000000)
+        .current_dir(root())
+        .env_remove("VICEMP_SESSION_PASSWORD")
+        .env_remove("VICEMP_HOST_PASSWORD")
+        .env_remove("PSModulePath");
     c
 }
 fn server() -> Command {
