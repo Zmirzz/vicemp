@@ -43,7 +43,10 @@ pinned commit, refuses a modified checkout, builds it with Visual Studio 2022/20
 Tools (MSVC, MASM, CMake, Ninja), runs its tests and assembles `target\scripthook-vi\bundle`:
 `ScriptHookVI.dll`, `shvi\shvi_crash.exe`, the NativeDB for build 1794606036, every licence the
 binaries need and `shvi\SOURCE.txt` (commit, hashes). Its sample plugins are left out. The test
-launcher copies the bundle into `portable\mods`; `-NoScriptHook` runs without it. `-ReadPlayer`
+launcher copies the bundle into `portable\mods`; `-NoScriptHook` runs without it. The upstream
+repository answered 404 on 2026-12-15, so a fresh clone needs `-Url <copy>` or
+`VICEMP_SHVI_URL` naming a git copy of the same commit (the hash is still checked; CI reads the
+repository variable `SHVI_SOURCE_URL`). `-ReadPlayer`
 turns on the read-only player read experiment (position and rotation in `vicemp.log`).
 `-SpawnPed` creates one ped 2 m from the player once a save is loaded, watches it for 10 s and
 deletes it (each step in `shvi.log`, the stage reached in `vicemp.log`); the two may be combined.

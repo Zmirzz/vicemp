@@ -12,18 +12,25 @@
 #   scripts\build-scripthook.cmd                 clone (first time), build, test, assemble
 #   scripts\build-scripthook.cmd -Source <dir>   build an existing checkout of the pinned commit
 #   scripts\build-scripthook.cmd -SkipTests
+#   scripts\build-scripthook.cmd -Url <git url>  clone from a mirror of the same commit
+#
+# The upstream repository (and the modpapi account) answered 404 on 2026-12-15. -Url, or the
+# VICEMP_SHVI_URL environment variable, names another copy; the pinned commit hash below is
+# still checked, so a mirror can only supply that exact source. A release must point
+# SOURCE.txt at a public copy (GPL-3.0 §6), so only an https:// URL is written there.
 #
 # Needs Visual Studio 2022/2026 or its Build Tools (MSVC, MASM, CMake, Ninja) and git. CMake
 # fetches MinHook, Dear ImGui, Zydis and Zycore, each pinned by commit in ScriptHook VI's own
 # CMakeLists.txt. Nothing is downloaded or loaded at game run time.
 [CmdletBinding()]
-param([string]$Source, [switch]$SkipTests)
+param([string]$Source, [string]$Url = $env:VICEMP_SHVI_URL, [switch]$SkipTests)
 
 $ErrorActionPreference = 'Stop'
 function Fail([string]$msg) { Write-Host "build-scripthook: $msg" -ForegroundColor Red; exit 1 }
 
 $Pin = '013488cf5df54dd37fa4eea86fb6bb32750ad223'
-$Url = 'https://github.com/modpapi/scripthook-vi'
+$Upstream = 'https://github.com/modpapi/scripthook-vi'
+if (-not $Url) { $Url = $Upstream }
 $Build = '1794606036'   # the game build ViceMP supports (TimeDateStamp of 1.0.2.1)
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -35,7 +42,8 @@ if (-not $Source) {
     $Source = Join-Path $out 'src'
     if (-not (Test-Path -LiteralPath (Join-Path $Source '.git'))) {
         New-Item -ItemType Directory -Force -Path $out | Out-Null
-        git clone --quiet $Url $Source; if ($LASTEXITCODE) { Fail "git clone $Url failed" }
+        git clone --quiet $Url $Source
+        if ($LASTEXITCODE) { Fail "git clone $Url failed (the upstream answered 404 on 2026-12-15; pass -Url or set VICEMP_SHVI_URL to a copy of commit $Pin)" }
     }
     $head = (git -C $Source rev-parse HEAD).Trim()
     if ($head -ne $Pin) {
@@ -140,9 +148,11 @@ foreach ($name in $licenses.Keys) {
     Copy-Item -LiteralPath $licenses[$name] -Destination (Join-Path $lic $name)
 }
 
+$published = if ($Url -match '^https://') { $Url } else { $Upstream }
+if ($published -ne $Url) { Write-Warning "SOURCE.txt names $Upstream, which is offline; set -Url to a public https:// copy before distributing" }
 $lines = @(
     'ScriptHook VI, bundled with ViceMP. Code built unmodified from:',
-    "  $Url",
+    "  $published",
     "  commit $Pin",
     '  cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DSHVI_BUILD_SCRIPT_RUNTIMES=OFF -DSHVI_BUILD_DOTNET=OFF',
     'by ViceMP scripts\build-scripthook.ps1. ScriptHook VI is GPL-3.0-or-later; its NativeDB',

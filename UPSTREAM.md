@@ -53,7 +53,7 @@ From **ScriptHook VI** (GPL-3.0-or-later), commit `013488cf5df54dd37fa4eea86fb6b
 
 | Component | Licence | Source | How |
 |-----------|---------|--------|-----|
-| ScriptHook VI core (`ScriptHookVI.dll`, `shvi_crash.exe`) | GPL-3.0-or-later | [modpapi/scripthook-vi](https://github.com/modpapi/scripthook-vi) @ `013488cf5df54dd37fa4eea86fb6bb32750ad223` | `scripts/build-scripthook.ps1`; sample plugins and script runtimes not built into the bundle |
+| ScriptHook VI core (`ScriptHookVI.dll`, `shvi_crash.exe`) | GPL-3.0-or-later | [modpapi/scripthook-vi](https://github.com/modpapi/scripthook-vi) @ `013488cf5df54dd37fa4eea86fb6bb32750ad223` | `scripts/build-scripthook.ps1`; sample plugins and script runtimes not built into the bundle. The upstream repository and its account answered 404 on 2026-12-15: a release needs a public copy of this commit, named with `-Url` so `SOURCE.txt` points at it (GPL-3.0 §6) |
 | mlua (`crates/scripting`) | MIT | crates.io `mlua` 0.11 | Rust bindings to Luau; a normal dependency, unmodified |
 | snow (`crates/secure`) | Apache-2.0 OR MIT | crates.io `snow` 0.10 | The Noise Protocol Framework (`Noise_NX_25519_ChaChaPoly_BLAKE2s`); a normal dependency, unmodified, built with only its ChaCha20-Poly1305, BLAKE2, Curve25519 and getrandom backends (RustCrypto `chacha20poly1305`, `blake2`, dalek `curve25519-dalek`) |
 | curve25519-dalek (`crates/secure`) | BSD-3-Clause | crates.io `curve25519-dalek` 4 | Derives a server's public key from its key file, as snow does; unmodified |

@@ -25,8 +25,12 @@ jobs:
       - run: npm ci --ignore-scripts --prefix apps/launcher
       - run: cargo fetch --locked
       - run: cargo fetch --locked --manifest-path apps/launcher/Cargo.toml
+      # The upstream ScriptHook VI repository is offline (404 since 2026-12-15). Set the
+      # repository variable SHVI_SOURCE_URL to a public git copy of the pinned commit.
       - run: scripts\build-scripthook.cmd
         shell: cmd
+        env:
+          VICEMP_SHVI_URL: ${{ vars.SHVI_SOURCE_URL }}
       - run: .\scripts\build-launcher.ps1
         shell: powershell
       - run: cargo test --release --locked --offline --manifest-path apps/launcher/Cargo.toml
