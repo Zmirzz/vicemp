@@ -17,6 +17,9 @@ ViceMP is an independent project. It ships no game files and does not connect to
 
 ## Portable Tauri launcher (Windows x64)
 
+The Discover tab shows saved servers and your last launch. Use the sun or moon in the top bar
+to switch between After Hours (dark) and South Beach (light).
+
 Open `ViceMP.exe` in a writable local folder with WebView2 installed. The interface uses React and Rust. The standalone package includes
 the server, client and ScriptHook. Browse saved or LAN servers, sort by latency, use Quick join,
 or host a local server. Setup includes a first-run wizard, graphics profiles, cache controls and optional HTTPS directory and signed launcher updates. Network hosting is opt-in. Activity shows recent launches and server lists.

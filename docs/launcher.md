@@ -43,7 +43,7 @@ Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\test-tauri.
 also test a legacy profile and both runtime dry runs with inert fixture files.
 The frontend uses only local assets. No dependency download runs at launcher startup.
 
-### Home and setup
+### Discover and setup
 
 Discover shows saved servers and the last requested launch. Use the sun or moon in the top bar to switch between After Hours (dark) and South Beach (light). The theme button under Appearance restores the palette after choosing a custom accent. Reconnect requires confirmation.
 Choose a local avatar, dark or light appearance and accent color in Setup. Romanian is
