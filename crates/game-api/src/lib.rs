@@ -58,10 +58,12 @@ pub enum Capability {
     TeleportLocalPlayer,
     /// Set the local player's health (a server heal or kill).
     SetLocalHealth,
+    /// Give the local player's character a weapon (a server order).
+    GiveWeapon,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 19] = [
+    pub const ALL: [Capability; 20] = [
         Capability::DetectBuild,
         Capability::DetectReadiness,
         Capability::ReadLocalPlayer,
@@ -81,6 +83,7 @@ impl Capability {
         Capability::DamageLocalPlayer,
         Capability::TeleportLocalPlayer,
         Capability::SetLocalHealth,
+        Capability::GiveWeapon,
     ];
 }
 
@@ -252,6 +255,13 @@ pub trait GameApi {
         Err(GameError::Unsupported(Capability::SetLocalHealth))
     }
 
+    /// Gives the local player's character the weapon `weapon` (the game's item hash). `amount` 0
+    /// or 1 is the game's own amount; more is that many times the weapon's standard amount.
+    /// Starting the request is enough: whether the game accepted the weapon may only show later.
+    fn give_weapon(&mut self, _weapon: u32, _amount: u16) -> GameResult<()> {
+        Err(GameError::Unsupported(Capability::GiveWeapon))
+    }
+
     /// Sets the time of day, minutes since midnight.
     fn set_world_time(&mut self, _minutes: u16) -> GameResult<()> {
         Err(GameError::Unsupported(Capability::SetWorldTime))
@@ -282,6 +292,7 @@ mod tests {
         assert_eq!(g.set_weather(1), Err(GameError::Unsupported(Capability::SetWeather)));
         assert_eq!(g.teleport_local_player([0.0; 3]), Err(GameError::Unsupported(Capability::TeleportLocalPlayer)));
         assert_eq!(g.set_local_player_health(1), Err(GameError::Unsupported(Capability::SetLocalHealth)));
+        assert_eq!(g.give_weapon(1, 1), Err(GameError::Unsupported(Capability::GiveWeapon)));
         assert_eq!(g.readiness(), Readiness::Unknown);
         assert_eq!(g.api_version(), GAME_API_VERSION);
     }

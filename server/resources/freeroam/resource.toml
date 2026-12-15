@@ -1,0 +1,57 @@
+description = "Freeroam sandbox: teleports, saved spots, passive mode, solo worlds, time and weather"
+main = "server.lua"
+# What it may do beyond reading the world (docs/scripting.md, "Permissions"):
+#   players: teleports (setPosition), /heal and /kill (setHealth), /solo (setWorld)
+#   weapons: /weapon (giveWeapon)
+#   world:   /time and /weather
+#   chat:    every reply it sends to a player
+permissions = ["players", "weapons", "world", "chat"]
+
+# Read by the script as vicemp.config. Change a value, then `restart freeroam` at the console.
+[config]
+# Sent to each player who joins. Empty: none.
+welcome = "Welcome to freeroam. Type /help for the commands."
+# Say joins, leaves and deaths in chat to everyone.
+announce = true
+# Seconds after joining during which a player cannot be hurt.
+spawn_protection_seconds = 10
+# Seconds a player must wait between their own teleports (/go, /goto, /loadpos, /spawn).
+teleport_cooldown_seconds = 3
+# Seconds after hurting or being hurt by another player during which a player may not
+# teleport, heal or turn passive, so nobody escapes a fight by command.
+combat_lock_seconds = 10
+# Let every player change the time and weather for everyone. False: only the console can
+# (the server's own `time` / `weather` settings in server.toml still apply at start).
+players_set_time_and_weather = true
+# Seconds between two time or weather changes from players, server-wide.
+time_and_weather_cooldown_seconds = 30
+# /solo puts a player alone in world solo_world_base + their id (worlds are 0-65535).
+solo_world_base = 1000
+# Seconds a player must wait between two /weapon commands.
+weapon_cooldown_seconds = 2
+
+# The weapons /weapon offers, as the game's item hashes; players pick one by its number in this
+# list (/weapons) or by a name from [config.weapon_names]. No names are known yet: these are
+# the 46 hashes the game's own scripts pass to its weapon natives, from ScriptHook VI's trainer
+# data (samples/trainer/trainer_data.inc, kWeapons, commit 013488c), in that order. Its trainer
+# gave them in game (docs/TRAINER.md §5): the engine refused some at once, and 0x9B877501 (5 here)
+# is the one recorded as given. Not every hash may be a weapon a player can carry.
+weapons = [
+    "0x5595784F", "0x5875B5DC", "0x9C7767FE", "0x9F8BDBF9", "0x9B877501", "0x298D4E30",
+    "0xEBA4BBDE", "0xD17E2826", "0x74FBF8D2", "0x0555971D", "0xF238661C", "0x5AAE9333",
+    "0x13A8DC79", "0x25EAE03C", "0x59AF43D5", "0xF591E1D5", "0x0208AC5F", "0x1D1EABBB",
+    "0x2B14D923", "0x6D3C24F6", "0xD39BACD9", "0xE9578D10", "0x241C85A2", "0x517AB3F0",
+    "0x25DCBACC", "0x5DD5E66D", "0xA0F6D6A7", "0x362C337E", "0x6EE185AC", "0xA120AF7B",
+    "0xA6023444", "0xF6F083A9", "0x163B0DF6", "0x29E48687", "0x2F824957", "0x4E585B87",
+    "0x6B992EEE", "0x85E41350", "0xCECD88AB", "0x1F1A340C", "0x817F229B", "0x42A2194A",
+    "0x6AF53031", "0x82ACE2D4", "0xC24E18BF", "0xF2FB85F4",
+]
+
+# Names for weapons, as name = "0x...", e.g. pistol = "0x...", once someone has seen in the game
+# which weapon a hash gives. A name may also be a hash not in the list above.
+[config.weapon_names]
+
+# Named places for /go, as [x, y, z] in metres, the positions the console's `players` shows.
+# None are shipped: game coordinates are only added once someone has stood there. Add them
+# here, or stand on the spot in the game and type `loc add <name> <player id>` at the console.
+[config.locations]

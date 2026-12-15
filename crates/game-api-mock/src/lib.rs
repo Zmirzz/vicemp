@@ -66,6 +66,8 @@ pub struct MockGame {
     /// Where a server teleport put the local player; it then stays there instead of following
     /// `path`.
     pub teleported: Option<[f64; 3]>,
+    /// Weapons the server gave the local player, as `(weapon, amount)`, oldest first.
+    pub weapons: Vec<(u32, u16)>,
     next_handle: u64,
     caps: CapabilitySet,
 }
@@ -81,6 +83,7 @@ impl MockGame {
             weather: None,
             vitals: MOCK_VITALS,
             teleported: None,
+            weapons: Vec::new(),
             next_handle: 1,
             caps: CapabilitySet::of(&Capability::ALL),
         }
@@ -209,6 +212,15 @@ impl GameApi for MockGame {
             return Err(GameError::Failed("the local player is dead".into()));
         }
         self.vitals.health = health.min(self.vitals.max);
+        Ok(())
+    }
+
+    fn give_weapon(&mut self, weapon: u32, amount: u16) -> GameResult<()> {
+        self.check(Capability::GiveWeapon)?;
+        if self.readiness != Readiness::InWorld {
+            return Err(GameError::NotReady);
+        }
+        self.weapons.push((weapon, amount));
         Ok(())
     }
 

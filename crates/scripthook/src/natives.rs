@@ -122,6 +122,16 @@ pub const ACTION_NATIVES: [(&str, u16); 6] = [
     ("IS_PED_RELOADING", 1 << 7),
 ];
 
+/// The natives the session needs to give the local player weapons, both added from ScriptHook VI's
+/// full table by `scripts/build-scripthook.ps1`. `VI_GIVE_ITEM_TO_PED_ASYNC` (10 cells: ped, the
+/// item block, cancellation token, task type) is never called directly: it goes through the host's
+/// `script_native_task` ([`crate::Fiber::give_item`]), as ScriptHook VI's trainer does; its record
+/// (`docs/TRAINER.md` §5): `HAS_PED_GOT_WEAPON` for `0x9B877501` went from 0 to 1, and giving every
+/// listed weapon took the player from 3 to 12. `HAS_PED_GOT_WEAPON(ped, hash, 0, false)` (5 cells,
+/// returns a bool) is how the trainer counts the player's weapons (`samples/trainer/trainer.hpp:960`);
+/// the session reads it back after each gift.
+pub const WEAPON_NATIVES: [&str; 2] = ["VI_GIVE_ITEM_TO_PED_ASYNC", "HAS_PED_GOT_WEAPON"];
+
 /// Native calls, valid only inside a tick callback or script fiber (the host refuses them anywhere
 /// else).
 pub struct Natives<'a> {
@@ -255,6 +265,11 @@ impl<'a> Natives<'a> {
     /// (fleeing, fighting back). Named by code position only; not run in game yet.
     pub fn set_blocking_of_non_temporary_events(&self, e: EntityRef, on: bool) {
         self.call("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", &[e.lo, e.hi, on as u64]);
+    }
+
+    /// `HAS_PED_GOT_WEAPON(ped, hash, 0, false)`, as ScriptHook VI's trainer reads it.
+    pub fn has_ped_got_weapon(&self, e: EntityRef, hash: u32) -> bool {
+        self.call("HAS_PED_GOT_WEAPON", &[e.lo, e.hi, hash as u64, 0, 0])[0] as u8 != 0
     }
 
     /// One of [`ACTION_NATIVES`] on `e`; `None` for a name not in that list.

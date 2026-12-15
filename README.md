@@ -7,10 +7,11 @@ dedicated server, a client plugin for the [Vodka](https://github.com/skuza-oss/v
 compatibility layer, and a documented wire protocol.
 
 **Status:** Two game clients on one PC joined a protocol 2 session under Vodka, saw each
-other move, and exchanged damage. Protocol 4 adds encrypted sessions, compressed snapshots
-and player pings. Its networking is verified with simulated clients and UDP loopback.
-Two-machine in-game multiplayer, the protocol 4 client in-game, and local client scripts
-under Vodka still need verification. See the [verification record](COMPATIBILITY.md#5-verification-record).
+other move, and exchanged damage. Protocols 4 and 5 add encrypted sessions, compressed
+snapshots, player pings and weapons from the server. Their networking is verified with simulated
+clients and UDP loopback. Two-machine in-game multiplayer, the current client in-game, weapons,
+and local client scripts under Vodka still need verification. The example gamemode `freeroam`
+(`server/resources/freeroam`) has been tested only with simulated players. See the [verification record](COMPATIBILITY.md#5-verification-record).
 
 ViceMP is an independent project. It ships no game files and does not connect to official services.
 

@@ -17,6 +17,10 @@ pub const MAX_CHAT: usize = 200;
 /// Most entries in one [`Event::PlayerPings`]; the server splits longer lists over several.
 pub const MAX_PING_ENTRIES: usize = 255;
 
+/// Largest [`Event::GiveWeapon`] amount: that many times the weapon's standard amount (ScriptHook
+/// VI's trainer offers 1 to 10).
+pub const MAX_WEAPON_AMOUNT: u16 = 10;
+
 /// Why a player left, as told to the others.
 pub mod leave_reason {
     pub const QUIT: u8 = 1;
@@ -112,6 +116,14 @@ pub enum Event {
     PlayerPings {
         entries: Vec<(PlayerId, u16)>,
     },
+    /// s→c: give your own character the weapon `weapon` (an item hash, opaque to the network
+    /// layer: only a game adapter can interpret it). `amount` 0 or 1 is the game's own amount;
+    /// more is that many times the standard amount, at most [`MAX_WEAPON_AMOUNT`]. Ordered by the
+    /// server (a script or the console), never by another client.
+    GiveWeapon {
+        weapon: u32,
+        amount: u16,
+    },
 }
 
 /// Largest health value accepted. Far above what the game uses (200 for a player); it only keeps
@@ -160,6 +172,7 @@ const T_SET_HEALTH: u16 = 13;
 const T_SAY: u16 = 14;
 const T_CHAT: u16 = 15;
 const T_PLAYER_PINGS: u16 = 16;
+const T_GIVE_WEAPON: u16 = 17;
 
 impl Event {
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -249,6 +262,11 @@ impl Event {
                     w.u16(*ms);
                 }
             }
+            Event::GiveWeapon { weapon, amount } => {
+                w.u16(T_GIVE_WEAPON);
+                w.u32(*weapon);
+                w.u16(*amount);
+            }
         }
         if w.buf.len() > MAX_EVENT_LEN {
             return Err(Error::TooBig(w.buf.len()));
@@ -328,6 +346,16 @@ impl Event {
                 }
                 Event::PlayerPings { entries }
             }
+            T_GIVE_WEAPON => {
+                let weapon = r.u32()?;
+                if weapon == 0 {
+                    return Err(Error::BadValue("weapon 0"));
+                }
+                match r.u16()? {
+                    a if a > MAX_WEAPON_AMOUNT => return Err(Error::BadValue("weapon amount")),
+                    amount => Event::GiveWeapon { weapon, amount },
+                }
+            }
             t => return Err(Error::UnknownEvent(t)),
         };
         r.finish()?;
@@ -381,6 +409,8 @@ mod tests {
             Event::Chat { from: None, text: "Server restarting in 5 minutes".into() },
             Event::PlayerPings { entries: vec![(PlayerId(1), 42), (PlayerId(7), u16::MAX)] },
             Event::PlayerPings { entries: vec![] },
+            Event::GiveWeapon { weapon: 0x9B87_7501, amount: 1 },
+            Event::GiveWeapon { weapon: u32::MAX, amount: MAX_WEAPON_AMOUNT },
         ]
     }
 
@@ -402,6 +432,21 @@ mod tests {
         w.u32(5);
         w.u16(0);
         assert!(Event::decode(&w.buf).is_err());
+    }
+
+    #[test]
+    fn weapon_gifts_are_bounded() {
+        let give = |weapon: u32, amount: u16| {
+            let mut w = Writer::new();
+            w.u16(T_GIVE_WEAPON);
+            w.u32(weapon);
+            w.u16(amount);
+            Event::decode(&w.buf)
+        };
+        assert!(give(0x9B87_7501, 0).is_ok());
+        assert!(give(0x9B87_7501, MAX_WEAPON_AMOUNT).is_ok());
+        assert!(give(0x9B87_7501, MAX_WEAPON_AMOUNT + 1).is_err(), "amount over the limit");
+        assert!(give(0, 1).is_err(), "no weapon 0");
     }
 
     #[test]

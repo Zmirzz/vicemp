@@ -95,6 +95,14 @@ Client scripts only sandboxed, never native.
       simulated players
 - [ ] Scoreboard in the game (hold Tab): names, ids and pings on the same draw list as the chat
       box; layout unit-tested, not run yet
+- [x] Weapons from the server (protocol 5 event 17): `vicemp.giveWeapon` (permission `weapons`),
+      console `weapon`; the client gives them as ScriptHook VI's trainer does in game and reads
+      `HAS_PED_GOT_WEAPON` back. Tested with the real server, simulated players and a fake host;
+      not run in the game yet, and weapons have hashes, not names
+- [x] Example gamemode `freeroam` (`server/resources/freeroam`): teleports, saved spots, weapons,
+      passive mode, solo worlds, time and weather. Tested with simulated players; vehicle spawning
+      waits for vehicle sync
+- [ ] Run `freeroam` and a weapon order in the game; name the weapon hashes that work
 - [x] Opt-in client scripts from local portable source. Sandboxed Luau on a separate worker reads
       bounded, read-only session snapshots. Tested without the game.
 - [ ] Verify the client script worker under Vodka during a portable session.

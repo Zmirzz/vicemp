@@ -37,6 +37,12 @@
 //!   the ground has streamed in (the trainer's streamed engine teleport is not bound here). Health
 //!   is the same `SET_ENTITY_HEALTH` write as damage, capped at the player's maximum; whether it
 //!   brings a dead player back has not been seen.
+//! - **Weapons**: a server's weapon order goes to ScriptHook VI's `script_native_task` with
+//!   `VI_GIVE_ITEM_TO_PED_ASYNC` and the task type the game's own callers pass, the task pinned for
+//!   [`WEAPON_PIN_US`], exactly as ScriptHook VI's trainer gives a weapon in game (`docs/TRAINER.md`
+//!   §5, `vicemp_scripthook::Fiber::give_item`). When the pin is released the session reads
+//!   `HAS_PED_GOT_WEAPON` back and logs whether the player has the weapon: the engine refuses some
+//!   hashes at once without an error. Never run through ViceMP yet.
 //! - **Actions**: the local player's shooting, melee, running, sprinting, jumping and reloading from
 //!   the getters in `vicemp_scripthook::ACTION_NATIVES` (code position only, never run in game), sent
 //!   as the transform's action flags. Each change is counted and the first of each kind is logged, so
@@ -96,7 +102,18 @@ pub struct Features {
     pub block_events: bool,
     /// Action flag bits whose getter is bound.
     pub actions: u16,
+    /// `VI_GIVE_ITEM_TO_PED_ASYNC` and `HAS_PED_GOT_WEAPON` are bound and the host has native
+    /// tasks and pins.
+    pub weapons: bool,
 }
+
+/// How long a weapon request's task stays pinned before it is released and the weapon is looked
+/// for: ScriptHook VI's trainer keeps it 5 s (`GivePin`, `samples/trainer/trainer.hpp`).
+pub const WEAPON_PIN_US: u64 = 5_000_000;
+
+/// Weapon requests in flight at once; more wait in the session (pins are a small fixed pool,
+/// `shvi.h` `script_object_pin`).
+pub const MAX_WEAPON_PINS: usize = 8;
 
 /// What the host offers for chat (see the module docs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,6 +161,18 @@ pub trait PedOps {
     /// The local player's action flags, for the bound getters only.
     fn player_actions(&mut self) -> u16;
 
+    /// Starts giving the local player item `hash` ([`vicemp_scripthook::Fiber::give_item`]);
+    /// returns the task's pin, or a ScriptHook VI status.
+    fn give_item(&mut self, _hash: u32, _count: u32) -> Result<u64, i32> {
+        Err(vicemp_scripthook::SHVI_E_UNSUPPORTED)
+    }
+    /// Releases a pin from [`PedOps::give_item`].
+    fn unpin(&mut self, _pin: u64) {}
+    /// `HAS_PED_GOT_WEAPON` on the local player; `None` without a player ped.
+    fn has_weapon(&mut self, _hash: u32) -> Option<bool> {
+        None
+    }
+
     /// What the host offers for chat. None by default.
     fn ui(&self) -> Ui {
         Ui::default()
@@ -181,6 +210,19 @@ pub struct Counts {
     pub actions: [u32; 6],
     pub deleted: u32,
     pub delete_failed: u32,
+    /// Weapon requests the game took a task for.
+    pub weapons_started: u32,
+    /// Weapon requests the host refused (a status other than "not ready").
+    pub weapons_failed: u32,
+    /// Weapons the player had when their request's pin was released, and did not.
+    pub weapons_seen: u32,
+    pub weapons_missing: u32,
+}
+
+struct WeaponPin {
+    pin: u64,
+    hash: u32,
+    release_us: u64,
 }
 
 /// [`GameApi`] over [`PedOps`].
@@ -191,6 +233,7 @@ pub struct ShviGame<P: PedOps> {
     peds: BTreeMap<u64, Ped>,
     creation_off: bool,
     last_actions: u16,
+    weapon_pins: Vec<WeaponPin>,
     pub counts: Counts,
     log: Vec<String>,
 }
@@ -206,14 +249,38 @@ impl<P: PedOps> ShviGame<P> {
             peds: BTreeMap::new(),
             creation_off: false,
             last_actions: 0,
+            weapon_pins: Vec::new(),
             counts: Counts::default(),
             log: Vec::new(),
         }
     }
 
-    /// The session's clock for this poll (moves are rate-limited against it).
+    /// The session's clock for this poll (moves are rate-limited against it). Releases weapon
+    /// requests whose pin time is over and logs whether the player has the weapon.
     pub fn set_now(&mut self, now_us: u64) {
         self.now_us = now_us;
+        self.release_weapon_pins(false);
+    }
+
+    fn release_weapon_pins(&mut self, all: bool) {
+        let now = self.now_us;
+        let (due, keep): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.weapon_pins).into_iter().partition(|p| all || p.release_us <= now);
+        self.weapon_pins = keep;
+        for p in due {
+            match self.ops.has_weapon(p.hash) {
+                Some(true) => {
+                    self.counts.weapons_seen += 1;
+                    self.log.push(format!("weapon 0x{:08X}: the player has it", p.hash));
+                }
+                Some(false) => {
+                    self.counts.weapons_missing += 1;
+                    self.log.push(format!("weapon 0x{:08X}: the player does not have it (the game refused it?)", p.hash));
+                }
+                None => {}
+            }
+            self.ops.unpin(p.pin);
+        }
     }
 
     pub fn take_log(&mut self) -> Vec<String> {
@@ -224,8 +291,9 @@ impl<P: PedOps> ShviGame<P> {
         self.peds.len()
     }
 
-    /// Deletes every ped this adapter made (end of the session).
+    /// Deletes every ped this adapter made and releases weapon requests (end of the session).
     pub fn delete_all(&mut self) {
+        self.release_weapon_pins(true);
         let handles: Vec<u64> = self.peds.keys().copied().collect();
         for h in handles {
             let _ = self.destroy_entity(GameHandle(h));
@@ -276,6 +344,9 @@ impl<P: PedOps> GameApi for ShviGame<P> {
         }
         if f.weather {
             caps.push(Capability::SetWeather);
+        }
+        if f.weapons {
+            caps.push(Capability::GiveWeapon);
         }
         CapabilitySet::of(&caps)
     }
@@ -474,6 +545,27 @@ impl<P: PedOps> GameApi for ShviGame<P> {
         Ok(())
     }
 
+    fn give_weapon(&mut self, weapon: u32, amount: u16) -> GameResult<()> {
+        if !self.ops.features().weapons {
+            return Err(GameError::Unsupported(Capability::GiveWeapon));
+        }
+        if self.ops.blocked() || self.weapon_pins.len() >= MAX_WEAPON_PINS {
+            return Err(GameError::NotReady);
+        }
+        match self.ops.give_item(weapon, amount as u32) {
+            Ok(pin) => {
+                self.counts.weapons_started += 1;
+                self.weapon_pins.push(WeaponPin { pin, hash: weapon, release_us: self.now_us.saturating_add(WEAPON_PIN_US) });
+                Ok(())
+            }
+            Err(NOT_READY) => Err(GameError::NotReady),
+            Err(rc) => {
+                self.counts.weapons_failed += 1;
+                Err(GameError::Failed(format!("ScriptHook VI refused the request: {}", vicemp_scripthook::status_text(rc))))
+            }
+        }
+    }
+
     fn set_world_time(&mut self, minutes: u16) -> GameResult<()> {
         if !self.ops.features().clock {
             return Err(GameError::Unsupported(Capability::SetWorldTime));
@@ -577,6 +669,9 @@ impl<P: PedOps> GameApi for WithLocal<'_, P> {
     }
     fn set_local_player_health(&mut self, health: u16) -> GameResult<()> {
         self.game.set_local_player_health(health)
+    }
+    fn give_weapon(&mut self, weapon: u32, amount: u16) -> GameResult<()> {
+        self.game.give_weapon(weapon, amount)
     }
     fn set_world_time(&mut self, minutes: u16) -> GameResult<()> {
         self.game.set_world_time(minutes)
@@ -891,6 +986,11 @@ mod tests {
         drawn: Vec<Draw>,
         blocked_ticks: u32,
         notes: Vec<String>,
+        /// What `give_item` answers next (default: a new pin); weapons the player has.
+        give: Vec<Result<u64, i32>>,
+        has: Vec<u32>,
+        unpinned: Vec<u64>,
+        next_pin: u64,
     }
 
     impl PedOps for Fake {
@@ -986,6 +1086,20 @@ mod tests {
         fn notify(&mut self, text: &str) {
             self.notes.push(text.to_string());
         }
+        fn give_item(&mut self, hash: u32, count: u32) -> Result<u64, i32> {
+            self.calls.push(format!("give 0x{hash:08X} x{count}"));
+            if !self.give.is_empty() {
+                return self.give.remove(0);
+            }
+            self.next_pin += 1;
+            Ok(self.next_pin)
+        }
+        fn unpin(&mut self, pin: u64) {
+            self.unpinned.push(pin);
+        }
+        fn has_weapon(&mut self, hash: u32) -> Option<bool> {
+            Some(self.has.contains(&hash))
+        }
     }
 
     const ALL: Features = Features {
@@ -996,7 +1110,54 @@ mod tests {
         weather: true,
         block_events: true,
         actions: vicemp_protocol::state_flags::ACTIONS,
+        weapons: true,
     };
+
+    #[test]
+    fn weapons_are_requested_pinned_then_looked_for() {
+        let mut g = ShviGame::new(Fake { features: ALL, has: vec![0x9B87_7501], ..Fake::default() });
+        assert!(g.capabilities().has(Capability::GiveWeapon));
+        g.set_now(1_000_000);
+        g.give_weapon(0x9B87_7501, 1).unwrap();
+        g.give_weapon(0x5595_784F, 3).unwrap();
+        assert_eq!(g.ops.calls, ["give 0x9B877501 x1", "give 0x5595784F x3"]);
+        assert_eq!(g.counts.weapons_started, 2);
+
+        g.set_now(1_000_000 + WEAPON_PIN_US - 1);
+        assert!(g.ops.unpinned.is_empty(), "pinned for the whole pin time");
+        g.set_now(1_000_000 + WEAPON_PIN_US);
+        assert_eq!(g.ops.unpinned, [1, 2]);
+        assert_eq!((g.counts.weapons_seen, g.counts.weapons_missing), (1, 1));
+        let log = g.take_log();
+        assert!(log.contains(&"weapon 0x9B877501: the player has it".to_string()), "{log:?}");
+        assert!(log.iter().any(|l| l.starts_with("weapon 0x5595784F: the player does not have it")), "{log:?}");
+    }
+
+    #[test]
+    fn weapon_requests_wait_for_pins_and_report_refusals() {
+        let mut g = ShviGame::new(Fake { features: ALL, ..Fake::default() });
+        for _ in 0..MAX_WEAPON_PINS {
+            g.give_weapon(1, 1).unwrap();
+        }
+        assert_eq!(g.give_weapon(1, 1), Err(GameError::NotReady), "every pin in use: wait");
+        g.set_now(WEAPON_PIN_US);
+        assert_eq!(g.ops.unpinned.len(), MAX_WEAPON_PINS);
+
+        g.ops.give = vec![Err(NOT_READY), Err(vicemp_scripthook::SHVI_E_UNSUPPORTED)];
+        assert_eq!(g.give_weapon(2, 1), Err(GameError::NotReady), "no player ped yet");
+        assert!(matches!(g.give_weapon(2, 1), Err(GameError::Failed(_))));
+        assert_eq!(g.counts.weapons_failed, 1);
+
+        // Pins still held at the end of a session are released.
+        g.give_weapon(3, 1).unwrap();
+        g.delete_all();
+        assert_eq!(g.ops.unpinned.len(), MAX_WEAPON_PINS + 1);
+
+        let mut g = ShviGame::new(Fake { features: Features { weapons: false, ..ALL }, ..Fake::default() });
+        assert!(!g.capabilities().has(Capability::GiveWeapon));
+        assert_eq!(g.give_weapon(1, 1), Err(GameError::Unsupported(Capability::GiveWeapon)));
+        assert!(g.ops.calls.is_empty());
+    }
 
     #[test]
     fn actions_are_sent_and_counted_once_per_start() {

@@ -432,8 +432,8 @@ mod shvi_entry {
     use std::sync::{Mutex, OnceLock};
     use vicemp_scripthook::{
         ACTION_NATIVES, ApiPrefix, EntityRef, Fiber, Host, Natives, PLAYER_READ_NATIVES, PlayerSample, SESSION_NATIVES,
-        SHVI_E_ABI_MISMATCH, SHVI_E_UNSUPPORTED, SHVI_OK, SPAWN_PED_NATIVES, ScriptApi, Shared, model_key, status_text,
-        supported_build,
+        SHVI_E_ABI_MISMATCH, SHVI_E_NOT_READY, SHVI_E_UNSUPPORTED, SHVI_OK, SPAWN_PED_NATIVES, ScriptApi, Shared, WEAPON_NATIVES,
+        model_key, status_text, supported_build,
     };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
@@ -597,6 +597,8 @@ mod shvi_entry {
             weather: has("SET_WEATHER_TYPE"),
             block_events: has("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS"),
             actions: ACTION_NATIVES.iter().filter(|(n, _)| has(n)).fold(0, |m, (_, bit)| m | bit),
+            // The host's native-task and pin calls are checked in the fiber.
+            weapons: WEAPON_NATIVES.iter().all(|n| has(n)),
         }
     }
 
@@ -693,6 +695,17 @@ mod shvi_entry {
                 .filter(|(name, _)| n.ped_is(name, me) == Some(true))
                 .fold(0, |m, (_, bit)| m | bit)
         }
+        fn give_item(&mut self, hash: u32, count: u32) -> Result<u64, i32> {
+            let me = self.fiber.natives().player_ped().ok_or(SHVI_E_NOT_READY)?;
+            self.fiber.give_item(me, hash, count)
+        }
+        fn unpin(&mut self, pin: u64) {
+            self.fiber.unpin(pin)
+        }
+        fn has_weapon(&mut self, hash: u32) -> Option<bool> {
+            let n = self.fiber.natives();
+            n.player_ped().map(|me| n.has_ped_got_weapon(me, hash))
+        }
         fn ui(&self) -> Ui {
             self.ui
         }
@@ -733,7 +746,8 @@ mod shvi_entry {
             fiber.wait(1000);
         };
         let _ = link.to_net.send(ToNet::Log(format!("session: in the world; joining {} as {}", link.server, link.cfg.name)));
-        let features = HOST.get().map(session_features).unwrap_or_default();
+        let mut features = HOST.get().map(session_features).unwrap_or_default();
+        features.weapons &= fiber.has_native_tasks();
         let _ = link.to_net.send(ToNet::Log(format!("session: optional natives bound: {features:?}")));
         let ui = HOST.get().map(|h| chat_ui(h, &fiber)).unwrap_or_default();
         if let Ok(mut q) = KEYS.lock() {

@@ -12,7 +12,7 @@ pub mod snapshot;
 pub mod types;
 
 pub use codec::{Error, Result};
-pub use event::{Event, MAX_CHAT, MAX_EVENT_LEN, MAX_HEALTH, MAX_PING_ENTRIES, MAX_SAY, Vitals, leave_reason};
+pub use event::{Event, MAX_CHAT, MAX_EVENT_LEN, MAX_HEALTH, MAX_PING_ENTRIES, MAX_SAY, MAX_WEAPON_AMOUNT, Vitals, leave_reason};
 pub use packet::{
     HEADER_LEN, Header, MAX_RELIABLE_PER_PACKET, MAX_SERVER_NAME, MAX_SNAPSHOT_ENTRIES, MAX_STATE_ENTRIES, Message, Packet,
     QUERY_LEN, RefuseReason, ServerInfo, decode_info_any_version, decode_query_any_version, decode_refuse_any_version,
@@ -24,7 +24,7 @@ pub use types::{EntityKind, MAX_COORD, MAX_SPEED, NetId, Owner, PlayerId, Transf
 /// `'VMP1'` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"VMP1");
 /// Bumped on any change older peers cannot read. Client and server refuse another version.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 /// Largest datagram, bytes. Below common path MTUs once IP/UDP headers are added.
 pub const MAX_DATAGRAM: usize = 1200;
 /// Largest packet (header, reliable part and message), bytes: what still fits in one datagram

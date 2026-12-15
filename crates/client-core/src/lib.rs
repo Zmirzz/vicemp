@@ -103,6 +103,8 @@ pub struct CombatCounts {
     pub teleports: u32,
     /// Server health changes this game applied.
     pub health_set: u32,
+    /// Server weapon orders this game started.
+    pub weapons_given: u32,
 }
 
 /// A chat line from the server, with the sender's name resolved when it was received.
@@ -115,6 +117,8 @@ pub struct ChatLine {
 
 /// Chat lines kept until the game side takes them.
 pub const CHAT_KEEP: usize = 100;
+/// Weapon orders kept while the game cannot take them yet; a newer one past this drops the oldest.
+pub const MAX_PENDING_WEAPONS: usize = 16;
 
 /// One row of the scoreboard ([`ClientSession::scoreboard`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +163,8 @@ pub struct ClientSession {
     /// not ready).
     pending_teleport: Option<[f64; 3]>,
     pending_health: Option<u16>,
+    /// The server's weapon orders not applied yet, oldest first (at most [`MAX_PENDING_WEAPONS`]).
+    pending_weapons: Vec<(u32, u16)>,
     chat: std::collections::VecDeque<ChatLine>,
     reported_vitals: Option<Vitals>,
     last_vitals_us: Option<u64>,
@@ -193,6 +199,7 @@ impl ClientSession {
             pending_damage: Vec::new(),
             pending_teleport: None,
             pending_health: None,
+            pending_weapons: Vec::new(),
             chat: std::collections::VecDeque::new(),
             reported_vitals: None,
             last_vitals_us: None,
@@ -422,6 +429,13 @@ impl ClientSession {
             Event::Damage { by, amount } => self.pending_damage.push((by, amount)),
             Event::Teleport { pos } => self.pending_teleport = Some(pos),
             Event::SetHealth { health } => self.pending_health = Some(health),
+            Event::GiveWeapon { weapon, amount } => {
+                if self.pending_weapons.len() == MAX_PENDING_WEAPONS {
+                    self.pending_weapons.remove(0);
+                    self.log.push("too many weapon orders waiting for the game: dropped the oldest".into());
+                }
+                self.pending_weapons.push((weapon, amount));
+            }
             Event::Chat { from, text } => {
                 let from = from.map(|id| self.players.get(&id).cloned().unwrap_or_else(|| format!("player {}", id.0)));
                 if self.chat.len() == CHAT_KEEP {
@@ -624,6 +638,23 @@ impl ClientSession {
                     self.pending_health = None;
                 }
             }
+        }
+        // Weapons in the order the server gave them; one the game cannot take yet holds the rest.
+        while let Some(&(weapon, amount)) = self.pending_weapons.first() {
+            match game.give_weapon(weapon, amount) {
+                Ok(()) => {
+                    self.combat.weapons_given += 1;
+                    self.log.push(format!("the server gave us weapon 0x{weapon:08X} (amount {amount})"));
+                }
+                Err(GameError::NotReady) => break,
+                Err(GameError::Unsupported(c)) => {
+                    self.report_once(c, "the server cannot give this player weapons");
+                    self.pending_weapons.clear();
+                    break;
+                }
+                Err(e) => self.log.push(format!("weapon 0x{weapon:08X} was not given: {e}")),
+            }
+            self.pending_weapons.remove(0);
         }
     }
 

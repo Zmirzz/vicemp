@@ -94,13 +94,16 @@ foreach ($f in $files) {
 # SET_BLOCKING_OF_NON_TEMPORARY_EVENTS (named by code position only, not run in game; the
 # session uses each only when it is bound, see SESSION_OPTIONAL_NATIVES), and the six action
 # getters of ACTION_NATIVES (code position only, read-only; the session counts what they
-# report). They are copied unchanged from ScriptHook VI's own full table
+# report), and the weapon pair of WEAPON_NATIVES (VI_GIVE_ITEM_TO_PED_ASYNC, called only through the
+# host's script_native_task as ScriptHook VI's trainer gives weapons in game, docs/TRAINER.md §5,
+# and HAS_PED_GOT_WEAPON, which the trainer reads in game). They are copied unchanged from
+# ScriptHook VI's own full table
 # (nativedb/db/<build>/native_table_full.json, which its docs say to install for the trainer);
 # the loader still binds a name only when the handler id at its RVA matches (docs/NATIVEDB.md §5).
 $extraNatives = @('DOES_ENTITY_EXIST', 'SET_ENTITY_AS_MISSION_ENTITY', 'DELETE_PED',
                   'GET_ENTITY_HEADING', 'SET_ENTITY_HEADING', 'SET_BLOCKING_OF_NON_TEMPORARY_EVENTS',
                   'IS_PED_SHOOTING', 'IS_PED_IN_MELEE_COMBAT', 'IS_PED_RUNNING', 'IS_PED_SPRINTING',
-                  'IS_PED_JUMPING', 'IS_PED_RELOADING')
+                  'IS_PED_JUMPING', 'IS_PED_RELOADING', 'VI_GIVE_ITEM_TO_PED_ASYNC', 'HAS_PED_GOT_WEAPON')
 $tablePath = Join-Path $bundle "shvi\natives\$Build.json"
 $full = Get-Content -LiteralPath (Join-Path $Source "nativedb\db\$Build\native_table_full.json")
 $table = [IO.File]::ReadAllText($tablePath)

@@ -26,10 +26,10 @@ pub mod ticks;
 
 pub use natives::{
     ACTION_NATIVES, EntityRef, Natives, PLAYER_READ_NATIVES, SESSION_NATIVES, SESSION_OPTIONAL_NATIVES, SPAWN_PED_NATIVES,
-    engine_hash,
+    WEAPON_NATIVES, engine_hash,
 };
 pub use sample::{PlayerReading, PlayerSample, PlayerSlot};
-pub use script::{Fiber, ScriptApi, model_key};
+pub use script::{Fiber, GIVE_ITEM_TASK, ScriptApi, model_key};
 pub use ticks::{TickCounter, TickReport, TickSnapshot};
 
 /// `SHVI_ABI_MAJOR` this binding speaks.

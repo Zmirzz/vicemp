@@ -17,8 +17,8 @@ use std::path::PathBuf;
 
 use vicemp_entities::{Change, InterestGrid, Registry};
 use vicemp_protocol::{
-    EntityKind, Event, MAX_CHAT, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_PING_ENTRIES, MAX_SNAPSHOT_ENTRIES, Message, NetId,
-    Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, ServerInfo, TransformState, Vitals, WorldId,
+    EntityKind, Event, MAX_CHAT, MAX_COORD, MAX_HEALTH, MAX_PACKET, MAX_PING_ENTRIES, MAX_SNAPSHOT_ENTRIES, MAX_WEAPON_AMOUNT,
+    Message, NetId, Owner, PROTOCOL_VERSION, Packet, PlayerId, RefuseReason, ServerInfo, TransformState, Vitals, WorldId,
     decode_query_any_version, leave_reason, password_proof, peek_protocol,
 };
 use vicemp_scripting::{Action, PlayerView, ScriptHost};
@@ -172,7 +172,7 @@ pub struct TickStats {
 /// The console's built-in commands, printed by `help` and for an unknown command.
 pub const CONSOLE_HELP: &str = "commands: help, status, players, say <text>, kick <id> [reason], ban <id> [reason], \
 unban <name|address>, bans, allow <name>, disallow <name>, allowlist, tp <id> <x> <y> <z>|<to-id>, health <id> <value>, \
-world <id> <n>, resources, start|stop|restart <resource>, quit; and those resources add";
+weapon <id> <0xhash> [amount], world <id> <n>, resources, start|stop|restart <resource>, quit; and those resources add";
 
 /// Table sizes from [`Server::sizes`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1194,6 +1194,10 @@ impl Server {
                     Ok(()) => tracing::info!(target: "script", player = id, "health set to {health}"),
                     Err(e) => tracing::warn!(target: "script", player = id, "setHealth: {e}"),
                 },
+                Action::GiveWeapon { id, weapon, amount } => match self.give_weapon(PlayerId(id), weapon, amount) {
+                    Ok(()) => tracing::info!(target: "script", player = id, "given weapon 0x{weapon:08X} (amount {amount})"),
+                    Err(e) => tracing::warn!(target: "script", player = id, "giveWeapon: {e}"),
+                },
                 Action::Message { to, text } => {
                     if let Err(e) = self.send_message(to.map(PlayerId), &text) {
                         tracing::warn!(target: "script", "sendMessage: {e}");
@@ -1283,6 +1287,21 @@ impl Server {
         let p = self.players.get_mut(&id).ok_or_else(|| format!("no player {}", id.0))?;
         p.health_order = Some((health, now_us.saturating_add(HEALTH_ORDER_GRACE_US)));
         queue(p, &Event::SetHealth { health });
+        Ok(())
+    }
+
+    /// Tells a player's client to give its character weapon `weapon` (the game's item hash).
+    /// `amount` 0 or 1 is the game's own amount; more is that many times the standard amount, at
+    /// most [`MAX_WEAPON_AMOUNT`].
+    pub fn give_weapon(&mut self, id: PlayerId, weapon: u32, amount: u16) -> Result<(), String> {
+        if weapon == 0 {
+            return Err("weapon 0 is not a weapon".into());
+        }
+        if amount > MAX_WEAPON_AMOUNT {
+            return Err(format!("amount {amount} is above {MAX_WEAPON_AMOUNT}"));
+        }
+        let p = self.players.get_mut(&id).ok_or_else(|| format!("no player {}", id.0))?;
+        queue(p, &Event::GiveWeapon { weapon, amount });
         Ok(())
     }
 
@@ -1417,6 +1436,19 @@ impl Server {
                     (Ok(id), Ok(h)) => self.set_health(PlayerId(id), h, now_us).map(|()| format!("setting {id}'s health to {h}")),
                     _ => Err("health <id> <value>; 0 kills".to_string()),
                 };
+                say.push(done.unwrap_or_else(|e| e));
+            }
+            ("weapon", [id, weapon, amount @ ..]) if amount.len() <= 1 => {
+                let done = (|| {
+                    let n = id.parse::<u16>().map_err(|_| format!("no player {id}"))?;
+                    let hash = vicemp_scripting::weapon_hash(weapon)?;
+                    let amount = match amount {
+                        [a] => a.parse::<u16>().map_err(|_| "weapon <id> <0xhash> [amount 0-10]".to_string())?,
+                        _ => 1,
+                    };
+                    self.give_weapon(PlayerId(n), hash, amount)
+                        .map(|()| format!("giving {n} weapon 0x{hash:08X} (amount {amount})"))
+                })();
                 say.push(done.unwrap_or_else(|e| e));
             }
             ("kick", [id, reason @ ..]) => match id.parse::<u16>() {

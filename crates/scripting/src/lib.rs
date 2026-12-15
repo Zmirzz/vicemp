@@ -87,6 +87,13 @@ pub enum Action {
         id: u16,
         health: u16,
     },
+    /// Give a player's character a weapon: the game's item hash and an amount (0 or 1: the game's
+    /// own; more: that many times the standard amount).
+    GiveWeapon {
+        id: u16,
+        weapon: u32,
+        amount: u16,
+    },
     /// A chat line from the server to one player, or to everyone (`to: None`).
     Message {
         to: Option<u16>,
@@ -106,12 +113,28 @@ pub enum Action {
 
 /// What a resource may do. Resources started from a folder get only what their `resource.toml`
 /// lists in `permissions`; reading the world, logging, timers and events need none.
-pub const PERMISSIONS: [(&str, &str); 4] = [
+pub const PERMISSIONS: [(&str, &str); 5] = [
     ("admin", "kick and ban players"),
     ("players", "move players, set their health and their world"),
+    ("weapons", "give players weapons"),
     ("world", "set the time of day and the weather"),
     ("chat", "send chat messages"),
 ];
+
+/// A weapon as scripts and the console name it: `0x` and 1-8 hex digits, or a decimal number;
+/// never 0. What the number means is the game's business (an item hash).
+pub fn weapon_hash(text: &str) -> Result<u32, String> {
+    let t = text.trim();
+    let parsed = match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        Some(hex) if (1..=8).contains(&hex.len()) => u32::from_str_radix(hex, 16).ok(),
+        Some(_) => None,
+        None => t.parse::<u32>().ok(),
+    };
+    match parsed {
+        Some(0) | None => Err(format!("{t:?} is not a weapon: want 0x and up to 8 hex digits, not 0")),
+        Some(h) => Ok(h),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -1292,6 +1315,21 @@ fn api(lua: &Lua) -> mlua::Result<Table> {
                 return Err(mlua::Error::runtime("setPosition(id, x, y, z) takes finite numbers"));
             }
             push(lua, "players", Action::Teleport { id, pos: [x, y, z] })
+        })?,
+    )?;
+    t.set(
+        "giveWeapon",
+        lua.create_function(|lua, (id, weapon, amount): (u16, Value, Option<u16>)| {
+            let weapon = match &weapon {
+                Value::Integer(n) => u32::try_from(*n).ok().filter(|h| *h != 0),
+                Value::Number(n) if n.fract() == 0.0 && *n >= 1.0 && *n <= u32::MAX as f64 => Some(*n as u32),
+                Value::String(s) => s.to_str().ok().and_then(|s| weapon_hash(&s).ok()),
+                _ => None,
+            };
+            let Some(weapon) = weapon else {
+                return Err(mlua::Error::runtime("giveWeapon(id, weapon, amount): weapon is a hash, e.g. \"0x9B877501\""));
+            };
+            push(lua, "weapons", Action::GiveWeapon { id, weapon, amount: amount.unwrap_or(1) })
         })?,
     )?;
     t.set(

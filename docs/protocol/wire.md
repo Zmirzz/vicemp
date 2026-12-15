@@ -1,4 +1,4 @@
-# ViceMP wire protocol, version 4
+# ViceMP wire protocol, version 5
 
 Status: **draft, unstable**. The protocol changes freely until the first tagged release; after that
 any incompatible change bumps `PROTOCOL_VERSION`. Source of truth: `crates/protocol`. If this
@@ -204,10 +204,11 @@ Each event starts with a `u16` type.
 | 14   | Say           | c→s. `str text (≤ 150 bytes, not blank)`: a chat line the player typed                     |
 | 15   | Chat          | s→c. `u16 from` (0 = the server), `str text (≤ 200 bytes)`: a chat line to show            |
 | 16   | PlayerPings   | s→c. `u8 n (≤ 255)`, `n × { u16 player (≠0); u16 ping_ms }`: round trips the server measured |
+| 17   | GiveWeapon    | s→c. `u32 weapon (≠0)`, `u16 amount (≤ 10)`: give your own character this weapon           |
 
 `Vitals` is `u16 health`, `u16 max` with `1 ≤ max ≤ 10000` and `health ≤ max`; health 0 is dead.
 
-Events 1–7, 9, 11–13, 15 and 16 go server to client; 8, 10 and 14 go client to server. A peer drops an event
+Events 1–7, 9, 11–13 and 15–17 go server to client; 8, 10 and 14 go client to server. A peer drops an event
 meant for the other direction. A Hit is a claim: the server forwards it as Damage only after
 the checks in the next paragraph, so a client can never set another player's health directly.
 
@@ -234,6 +235,12 @@ their character's position in, so a position read from the server's state can be
 is. A client applies the newest of each kind once its game can (one pending each; a newer one
 replaces it).
 
+GiveWeapon also comes only from the server (a script or the operator). `weapon` is opaque to the
+network layer, like `model`: the game adapter reads it as the game's item hash. `amount` 0 or 1
+asks for the game's own amount; 2-10 for that many times the weapon's standard amount. Unlike
+Teleport and SetHealth, weapon orders queue: a client applies each once, in order, keeping at
+most 16 that its game cannot take yet (a newer one past that drops the oldest).
+
 A Say is never forwarded as sent: the server rate-limits it (`[chat]`), hands a line starting with
 `/` to resources as a command, and otherwise sends everyone a Chat with the sender's id, unless a
 script holds it back. Strings carry no control characters (`str` rule above).
@@ -249,7 +256,7 @@ forgets a player's ping when it leaves.
 - `model`: opaque to the network layer; only a game adapter can interpret it.
 - Leave reasons: 1 QUIT, 2 TIMEOUT, 3 KICKED, 4 REPLACED.
 
-Version history: 4 added compressed Snapshot entries, player pings (event 16), Ping/Pong from
+Version history: 5 added event 17 (GiveWeapon). 4 added compressed Snapshot entries, player pings (event 16), Ping/Pong from
 the server, refuse reasons 10?11 and mandatory encryption (1164-byte inner packet cap).
 Version 3 added events 12?15 (server teleport and health, chat), refuse reasons 8?9 and the
 Query and Info messages (kinds 11?12). Version 2 added events 8?11

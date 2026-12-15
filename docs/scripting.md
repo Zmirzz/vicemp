@@ -36,6 +36,16 @@ spawns = [[0.0, 0.0, 10.0], [5.0, 0.0, 10.0]]
 Names are 1-64 letters, digits, `-` and `_`. `[resources] start` lists those started with the
 server, in order. A resource that fails to start is logged and skipped; the server runs on.
 
+Two resources ship as examples. `example` is a minimal one. `freeroam` is the example gamemode,
+a sandbox with teleports to places and players, saved spots, weapons (`/weapon`), passive mode,
+solo worlds, spawn protection, private messages, and time and weather commands. Its `server.lua` is split
+into sections that each show one part of this API, and `tests/integration/tests/freeroam.rs`
+tests it with simulated players. It has not been run with the game yet. It ships with no
+places, because there are no recorded coordinates to use: add them with `loc add <name>
+<player id>` at the console. Weapons are picked by number, because no weapon names are known
+yet. Operators can name them in `[config.weapon_names]`. It has no vehicle spawning, because ViceMP
+does not sync vehicles yet.
+
 ## Permissions
 
 Reading the world, logging, timers, events and storage need nothing. Everything that changes
@@ -46,6 +56,7 @@ error naming the missing permission.
 |------------|--------|
 | `admin`    | `kick`, `ban` |
 | `players`  | `setPosition`, `setHealth`, `setWorld` |
+| `weapons`  | `giveWeapon` |
 | `world`    | `setTime`, `setWeather` |
 | `chat`     | `sendMessage` |
 
@@ -65,6 +76,7 @@ An unknown name in `permissions` stops the resource from starting (a typo is not
 | `allow <name>` / `disallow <name>` / `allowlist` | the allowlist, when `[server] allowlist` is set (see Allowlist) |
 | `tp <id> <x> <y> <z>`, `tp <id> <to-id>` | moves a player |
 | `health <id> <value>` | sets a player's health; 0 kills |
+| `weapon <id> <0xhash> [amount]` | gives a player a weapon (see `vicemp.giveWeapon`) |
 | `world <id> <n>` | moves a player to world `n` |
 | `resources`, `start <name>`, `restart <name>`, `stop <name>` | resources; stopping one removes its handlers, commands and timers and saves its stored values. `restart` stops the running copy and loads the resource from disk again; if that fails, it stays stopped |
 | `quit` | stops the server |
@@ -209,6 +221,15 @@ Actions take effect right after the script returns. Each needs a permission (abo
 - `vicemp.setHealth(id, health)`: sets the character's health, capped at its maximum; 0 kills
   (a `playerDeath` follows). Whether a dead character can be brought back this way is not known
   yet: the player's game logs it if not.
+- `vicemp.giveWeapon(id, weapon, amount)`: gives the player's character a weapon. `weapon` is the
+  game's item hash, as text (`"0x9B877501"`) or a number; `amount` (default 1) is 1 for the game's
+  own amount or up to 10 for that many times the weapon's standard amount. No weapon names are
+  known yet. `server/resources/freeroam/resource.toml` lists the 46 hashes the game's own scripts
+  pass to its weapon natives. Whether the game accepts a hash shows only in the player's game:
+  its log says whether the player has the weapon 5 s later. ScriptHook VI's trainer found that
+  the game refuses some hashes at once. Players see a weapon only in their own hands: other games
+  do not show what a player holds or does with it yet, though the damage it deals is synced.
+  Never run in the game through ViceMP yet.
 - `vicemp.setWorld(id, world)`: puts the player in world `world` (0-65535; everyone starts in 0).
   Players see and can hurt only players in their own world; chat is shared.
 - `vicemp.setTime(hours, minutes)`: the time of day for everyone.

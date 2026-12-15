@@ -10,6 +10,11 @@
 //! - `ped_create` (ABI 1.12): script fibers only; it waits for an owner tick itself, takes the full
 //!   64-bit model key and a heading in radians, and returns the new ped's 16-byte reference. A
 //!   timed-out request stays pinned on purpose.
+//! - `script_object_pin` / `_unpin` (ABI 1.7) and `script_native_task` (ABI 1.9): an async native
+//!   started from a script wrapper the host builds, with a closed Task type, and the returned task
+//!   held by a strong handle so the request survives. [`Fiber::give_item`] gives an item (a weapon)
+//!   exactly as ScriptHook VI's trainer does in `samples/trainer/trainer.hpp` (`GiveItem`, lines
+//!   680-718) and `docs/TRAINER.md` §5 ("Single-weapon give (2026-12-06)").
 //!
 //! None of this has run under Vodka yet; ScriptHook VI's own records are from another layer
 //! (RESEARCH.md §10).
@@ -23,10 +28,21 @@ use crate::{ApiPrefix, EntityRef, Host, HostError, Natives, SHVI_OK};
 #[repr(C)]
 pub struct ApiThrough112 {
     pub prefix: ApiPrefix,
-    /// 1.6 `script_function_call`; 1.7 `script_object_pin`, `_unpin`; 1.8 `hud_subtitle_show`,
-    /// `_clear`, `hud_help_show`, `_clear`; 1.9 `script_context_enter`, `_leave`,
-    /// `script_native_task`, `script_task_is_completed`.
-    _abi_1_6_to_1_9: [usize; 11],
+    /// 1.6 `script_function_call`.
+    _abi_1_6: usize,
+    /// 1.7: a strong handle on a script object (`*pin` receives its id), and its release.
+    pub script_object_pin: Option<unsafe extern "C" fn(object: u64, pin: *mut u64) -> c_int>,
+    pub script_object_unpin: Option<unsafe extern "C" fn(pin: u64) -> c_int>,
+    /// 1.8 `hud_subtitle_show`, `_clear`, `hud_help_show`, `_clear`; 1.9 `script_context_enter`,
+    /// `_leave`.
+    _abi_1_8_to_1_9: [usize; 6],
+    /// 1.9: starts async native `native` (engine hash) from a script wrapper with the closed Task
+    /// type `task_type`; `args` holds `argc` cells (1-15) without the type; `*task` receives the
+    /// Task object, to pin before the tick ends.
+    pub script_native_task:
+        Option<unsafe extern "C" fn(native: u64, task_type: u64, args: *const u64, argc: u32, task: *mut u64) -> c_int>,
+    /// 1.9 `script_task_is_completed`.
+    _abi_1_9_rest: usize,
     /// 1.10
     pub script_owner_tick: Option<unsafe extern "C" fn() -> c_int>,
     /// 1.11: keeps keys (and pad navigation) from the game for this frame only.
@@ -154,6 +170,70 @@ impl<'a> Fiber<'a> {
         unsafe { f(c.as_ptr(), ms) == SHVI_OK }
     }
 
+    /// Whether the host has what [`Fiber::give_item`] needs: `script_native_task` (ABI 1.9) and
+    /// `script_object_pin` / `_unpin` (ABI 1.7).
+    pub fn has_native_tasks(&self) -> bool {
+        let a = self.api.api;
+        a.script_native_task.is_some() && a.script_object_pin.is_some() && a.script_object_unpin.is_some()
+    }
+
+    /// Gives item `item` (a weapon's hash) to `ped` through `VI_GIVE_ITEM_TO_PED_ASYNC`, as
+    /// ScriptHook VI's trainer does (`GiveItem`): the nine cells are the ped's two words, two empty
+    /// cells, the item hash, the count mode and count (`count` 0 or 1: mode 2 with count -1, "what
+    /// scripts pass"; more: mode 0, that many times the standard amount), the reason hash
+    /// `0xE4DF46D5` in the high half, and the flag 1; the task type is [`GIVE_ITEM_TASK`]. The
+    /// task is pinned at once (the native holds it weakly). Returns the pin: release it with
+    /// [`Fiber::unpin`] after a few seconds (the trainer keeps it 5 s). `Err` holds the host's
+    /// status. Whether the game took the item shows later (`HAS_PED_GOT_WEAPON`): the engine
+    /// refuses some hashes at once.
+    pub fn give_item(&self, ped: EntityRef, item: u32, count: u32) -> Result<u64, c_int> {
+        if !self.has_native_tasks() {
+            return Err(crate::SHVI_E_UNSUPPORTED);
+        }
+        let mut a = [0u64; 9];
+        a[0] = ped.lo;
+        a[1] = ped.hi;
+        a[4] = item as u64;
+        a[5] = if count <= 1 { 2 | (0xFFFF_FFFF << 32) } else { (count as u64) << 32 };
+        a[6] = 0xE4DF_46D5 << 32;
+        a[7] = 1;
+        let mut task = 0u64;
+        // SAFETY: in a fiber (a script callback); checked present; `a` holds the 9 cells passed and
+        // `task` is a valid word to fill.
+        let rc = unsafe {
+            (self.api.api.script_native_task.expect("checked"))(
+                crate::engine_hash("VI_GIVE_ITEM_TO_PED_ASYNC"),
+                GIVE_ITEM_TASK,
+                a.as_ptr(),
+                a.len() as u32,
+                &mut task,
+            )
+        };
+        if rc != SHVI_OK {
+            return Err(rc);
+        }
+        if task == 0 {
+            return Err(crate::SHVI_E_FAILED);
+        }
+        let mut pin = 0u64;
+        // SAFETY: in a fiber, before the tick ends; checked present; `pin` is a valid word to fill.
+        let rc = unsafe { (self.api.api.script_object_pin.expect("checked"))(task, &mut pin) };
+        if rc != SHVI_OK || pin == 0 {
+            return Err(if rc == SHVI_OK { crate::SHVI_E_FAILED } else { rc });
+        }
+        Ok(pin)
+    }
+
+    /// Releases a pin from [`Fiber::give_item`].
+    pub fn unpin(&self, pin: u64) {
+        if let Some(f) = self.api.api.script_object_unpin {
+            // SAFETY: in a fiber; `pin` came from `script_object_pin` and is released once.
+            unsafe {
+                f(pin);
+            }
+        }
+    }
+
     /// `ped_create`: a ped of `model` at `pos` facing `heading` (radians). Waits in the fiber until
     /// the ped exists or the request fails; `timeout_ms` 0 is ScriptHook VI's default (10 s).
     pub fn ped_create(&self, model: u64, pos: [f32; 3], heading: f32, timeout_ms: u32) -> Result<EntityRef, c_int> {
@@ -164,6 +244,10 @@ impl<'a> Fiber<'a> {
         if rc == SHVI_OK { Ok(out) } else { Err(rc) }
     }
 }
+
+/// The closed Task type hash the game's own callers of `VI_GIVE_ITEM_TO_PED_ASYNC` pass (read from
+/// `lib_C3607FD5`): ScriptHook VI `samples/trainer/trainer.hpp` `kGiveItemTask`, `docs/TRAINER.md` §5.
+pub const GIVE_ITEM_TASK: u64 = 0x8DD8_5191_8FCD_CCA4;
 
 /// A GTA VI model key: the low 64 bits of MurmurHash3 x64_128 (seed 0) of the lowercase model name
 /// (`shvi.h`, `ped_create`). Not the 32-bit joaat, which the game refuses for creation.
@@ -242,6 +326,11 @@ mod tests {
         // shvi.h: native_exists (1.5) at 152, then 11 pointers (1.6-1.9), script_owner_tick (1.10),
         // 4 pointers (1.11), ped_create (1.12).
         assert_eq!(std::mem::offset_of!(ApiThrough112, script_owner_tick), 248);
+        // 1.6 script_function_call at 160, 1.7 pin and unpin, 4 HUD calls (1.8), 2 context calls
+        // and then script_native_task (1.9).
+        assert_eq!(std::mem::offset_of!(ApiThrough112, script_object_pin), 168);
+        assert_eq!(std::mem::offset_of!(ApiThrough112, script_object_unpin), 176);
+        assert_eq!(std::mem::offset_of!(ApiThrough112, script_native_task), 232);
         assert_eq!(std::mem::offset_of!(ApiThrough112, ped_create), 288);
         assert_eq!(std::mem::offset_of!(ApiThrough112, input_block), 256, "first of 1.11");
         assert_eq!(std::mem::offset_of!(ApiThrough112, notify), 264);
