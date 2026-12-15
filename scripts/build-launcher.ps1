@@ -8,11 +8,18 @@ try {
         cargo build --offline --locked --release -p vicemp-server -p vicemp-client
         if ($LASTEXITCODE) { throw 'Release build failed.' }
     }
+    # Licence notices of the Rust crates built into vicemp.dll and vicemp-server.exe, beside them.
+    & "$PSScriptRoot\third-party-notices.ps1" -Out 'target\release\THIRD-PARTY-NOTICES.txt'
     $bundle = 'target\scripthook-vi\bundle'
     if (!(Test-Path -LiteralPath "$bundle\shvi\SOURCE.txt")) { throw 'Run scripts\build-scripthook.cmd first.' }
     $files = @('LICENSE','UPSTREAM.md','docs\launcher.md','docs\branding\icon.png',
         'scripts\launcher-core.ps1','scripts\launcher-runtime.ps1',
-        'scripts\vodka-test.cmd','scripts\vodka-test.ps1','target\release\vicemp.dll','target\release\vicemp-server.exe')
+        'scripts\vodka-test.cmd','scripts\vodka-test.ps1','target\release\vicemp.dll','target\release\vicemp-server.exe',
+        'target\release\THIRD-PARTY-NOTICES.txt')
+    # The shipped server resources (the example and the freeroam gamemode); a hosted server runs
+    # them from here and keeps their stored data in its own host folder.
+    $files += @(Get-ChildItem -LiteralPath 'server\resources' -File -Recurse |
+        ForEach-Object { $_.FullName.Substring($root.Length + 1) } | Sort-Object)
     foreach ($item in 'ScriptHookVI.dll','shvi\shvi_crash.exe','shvi\SOURCE.txt','shvi\natives\1794606036.json') {
         $files += "$bundle\$item"
     }

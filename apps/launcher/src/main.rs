@@ -240,9 +240,14 @@ fn host(p: &V) -> Result<V> {
             safe(&folder.join(file))?
         }
         fs::create_dir_all(&folder).map_err(err)?;
-        let config = toml::to_string(
-            &json!({"server":{"name":name,"bind":format!("{ip}:{port}"),"max_players":capacity,"log_file":"host.log"}}),
-        )
+        // The packaged resources run from the app folder; their stored data stays in the host
+        // folder (`[resources] data` defaults to `data` beside the config).
+        let resources = root().join("server").join("resources");
+        let start: Vec<&str> = if resources.join("freeroam").join("resource.toml").is_file() { vec!["freeroam"] } else { vec![] };
+        let config = toml::to_string(&json!({
+            "server":{"name":name,"bind":format!("{ip}:{port}"),"max_players":capacity,"log_file":"host.log"},
+            "resources":{"dir":resources.to_string_lossy(),"start":start},
+        }))
         .map_err(err)?;
         write(&folder.join("launcher.toml"), config.as_bytes())?;
         let log = fs::File::create(folder.join("console.log")).map_err(err)?;

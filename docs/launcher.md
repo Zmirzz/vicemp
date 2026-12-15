@@ -7,8 +7,12 @@ work without game files. The unsigned EXE uses Tauri 2, Rust and a bundled React
 WebView2 installed. WebView2 data lives in `portable\webview`. Windows PowerShell remains
 necessary for the game wrapper, local runtime installer, hardware query and PortWatch.
 
-On startup the EXE extracts the wrappers, server, client, ScriptHook and notices
-into `portable\app\<package-id>`. It checks cached files against the embedded copies and
+On startup the EXE extracts the wrappers, server, client, ScriptHook, the server resources
+(`server\resources`: `example` and the `freeroam` gamemode) and notices into
+`portable\app\<package-id>`. `target\release\THIRD-PARTY-NOTICES.txt` there holds the licence
+texts of the Rust crates built into the server and client (`scripts\third-party-notices.ps1`
+writes it at package time and fails when a crate has no licence file); ScriptHook VI's are in
+`shvi\licenses`. It checks cached files against the embedded copies and
 repairs missing or changed files. Only one launcher can use a folder at once. Keep the folder
 private. To update the launcher, close it and replace the EXE with a trusted local build.
 The profile and installed runtimes stay beside it. Old app caches are retained.
@@ -152,6 +156,9 @@ to Servers. Stop sends the server's normal `quit` command, as does closing the l
 Save a host preset to retain the name, port and limit. Network exposure and passwords reset on startup.
 The host console sends commands to the local process only. Use `help` to list supported commands.
 Protect the host folder and never distribute its private key.
+The host runs the `freeroam` example gamemode from the app folder (`[resources]` in
+`launcher.toml`); its stored data, such as places added with `loc add`, stays in
+`portable\host\data`. Type `stop freeroam` in the host console for a server without it.
 
 Passwords use the child process environment (`VICEMP_HOST_PASSWORD` overrides the host TOML
 password when nonempty, `VICEMP_SESSION_PASSWORD` supplies the client). Processes with access
