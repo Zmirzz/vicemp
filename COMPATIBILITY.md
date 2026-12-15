@@ -19,6 +19,11 @@ that would settle most of the rows still open.
 | Vodka | v0.7.0 (`ad61e457`) | Target. `vicemp.dll` loads and identifies the build (§5, 2026-12-13) |
 | larp / LarpCity / VIper | — | Not targeted |
 
+| Script host | Version | Status |
+|-------------|---------|--------|
+| VISE (bundled, ShVI ABI 1.14) | `e3be05ee` | **Current host since 2026-12-15. Not yet run in game.** Built and its 74 tests pass; started outside the game by `vicemp_vise.dll` (§5) |
+| ScriptHook VI | `013488cf` | Host of every in-game row in §5 (2026-12-13). No longer bundled: its repository went offline on 2026-12-15 |
+
 ## 3. Game capabilities (`crates/game-api`, `Capability`)
 
 | Capability | Vodka adapter | Evidence |
@@ -28,13 +33,14 @@ that would settle most of the rows still open.
 | ReadLocalPlayer, CreateRemotePlayer, WriteTransform, DestroyEntity, ReadHealth, WriteHealth, DamageLocalPlayer | in the ScriptHook VI session experiment only (`apps/client/src/session.rs`) | Two-player session with combat, 2026-12-13 (§5): position, create, move, health and damage seen working; facing set but not checked |
 | SetWorldTime, SetWeather | in the session experiment, when bound | Natives run in game by ScriptHook VI's trainer; not yet seen through ViceMP |
 | TeleportLocalPlayer, SetLocalHealth | in the session experiment (health: when bound) | `SET_ENTITY_COORDS` on the player and `SET_ENTITY_HEALTH` ran in game for ScriptHook VI's trainer (teleports, heal, kill); not yet seen through ViceMP. A far teleport does not wait for the area to load; reviving a dead player this way is untested |
-| GiveWeapon | in the session experiment, when `VI_GIVE_ITEM_TO_PED_ASYNC`, `HAS_PED_GOT_WEAPON` and ScriptHook VI's native tasks and pins (ABI 1.7, 1.9) are there | ScriptHook VI's trainer gave weapons in game this way (`docs/TRAINER.md` §5, 2026-12-06: `HAS_PED_GOT_WEAPON` for `0x9B877501` 0 to 1; 3 to 12 listed weapons; some hashes refused at once). ViceMP makes the same call (`Fiber::give_item`) and reads `HAS_PED_GOT_WEAPON` back after 5 s. Compiled and unit-tested only; not yet seen through ViceMP. No weapon names are known, only hashes. Other players do not see the weapon |
+| GiveWeapon | in the session experiment, when `VI_GIVE_ITEM_TO_PED_ASYNC`, `HAS_PED_GOT_WEAPON` and ScriptHook VI's native tasks and pins (ABI 1.7, 1.9) are there. **Off under VISE**, which has neither the native name nor the tasks (RESEARCH.md §9.1) | ScriptHook VI's trainer gave weapons in game this way (`docs/TRAINER.md` §5, 2026-12-06: `HAS_PED_GOT_WEAPON` for `0x9B877501` 0 to 1; 3 to 12 listed weapons; some hashes refused at once). ViceMP makes the same call (`Fiber::give_item`) and reads `HAS_PED_GOT_WEAPON` back after 5 s. Compiled and unit-tested only; not yet seen through ViceMP. No weapon names are known, only hashes. Other players do not see the weapon |
 | Chat box (not a `Capability`: `apps/client/src/chat.rs`) | in the session experiment, when the host offers it | Drawn through ScriptHook VI's `UI_DRAW_TEXT` / `UI_DRAW_RECT` (its own draw list, which its trainer menu uses), typing through its keyboard callback and `input_block` (ABI 1.11), `notify` as the fallback. Not yet seen through ViceMP; the session log says which parts the host offered |
 | Scoreboard (not a `Capability`: `apps/client/src/scoreboard.rs`) | in the session experiment, when the host can draw | Shown while Tab is held, through the same `UI_DRAW_TEXT` / `UI_DRAW_RECT` and keyboard callback as the chat box (key-ups: ScriptHook VI `src/core/callbacks.h` @ 013488cf); Tab is not kept from the game; nothing is shown when the host cannot draw. Compiled and unit-tested only (layout, and a two-client run with fake games); never run in game, so how the text looks (fit of 32-character names in the name column, font size) is unknown |
 | everything else (vehicles, objects, animations, weapons, …) | no | Nothing verified |
 
 `VodkaAdapter` itself still reports only DetectBuild; the rest is the opt-in session experiment's
-adapter over ScriptHook VI. Missing capabilities return `Unsupported`; the client logs each once and continues.
+adapter over the ScriptHook VI plugin ABI, now served by VISE. The rows above were seen under
+ScriptHook VI; under VISE each must be seen again. Missing capabilities return `Unsupported`; the client logs each once and continues.
 
 ## 4. Platform
 
@@ -68,6 +74,8 @@ Toolchain: stable Rust ≥ 1.85 (edition 2024).
 | — | Plugin over the encrypted channel | Phase 4 | not done: the in-game rows above used protocol 2 in the clear; the plugin's new transport is compile-checked and tested over loopback against the real server only |
 | 2026-12-14 | Local client scripts, offline (commit `9c0bfc1`) | `cargo test --workspace` and Windows release client build. The mock-client session test delivered snapshots, and scripting tests covered sandbox isolation, read-only data, memory and time budgets, bounded logs and callback errors | 262 tests passed. No game run. |
 | 2026-12-15 | Weapon orders and the freeroam example gamemode, simulated (protocol 5) | `cargo test --workspace` on Windows 11: `tests/integration/tests/weapons.rs` (console, scripts, the `weapons` permission, a game without the capability), `tests/integration/tests/freeroam.rs` (the shipped resource loaded from `server/resources`), the session adapter's weapon tests with a fake host | all pass. No game run: whether the game takes each hash, and what the player sees, are unknown |
+| 2026-12-15 | VISE as the bundled script host, outside the game | `scripts\build-vise.cmd` (VISE `e3be05ee`, 74 of 74 VISE tests pass); `vicemp_vise.dll` loaded with `LoadLibraryW` into a plain PowerShell process from a scratch `mods` folder holding the bundle | the loader logged "started VISE"; `vise.log` showed the bootstrap with that folder as root, ViceMP's `vise.ini` applied (`enable_save_blob=false`), 6,829 natives and the 1.0.2.1 profile loaded; nothing written outside the folder. No game: no image match, no tick, no plugin. Not yet run in game |
+| — | ViceMP under VISE in game | Phase 2 | pending: the first run repeats the §9 checks (RESEARCH.md §9.1) and `docs/testing/in-game-session.md` |
 | — | Two real game clients on separate machines | Phase 2 | pending. The protocol 2 run above used two copies on one PC. |
 
 Simulated and mock-backed results show the network platform works. They are **not** evidence

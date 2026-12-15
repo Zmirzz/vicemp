@@ -5,32 +5,31 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
     if (!$SkipRustBuild) {
-        cargo build --offline --locked --release -p vicemp-server -p vicemp-client
+        cargo build --offline --locked --release -p vicemp-server -p vicemp-client -p vicemp-vise-loader
         if ($LASTEXITCODE) { throw 'Release build failed.' }
     }
     # Licence notices of the Rust crates built into vicemp.dll and vicemp-server.exe, beside them.
     & "$PSScriptRoot\third-party-notices.ps1" -Out 'target\release\THIRD-PARTY-NOTICES.txt'
-    $bundle = 'target\scripthook-vi\bundle'
-    if (!(Test-Path -LiteralPath "$bundle\shvi\SOURCE.txt")) { throw 'Run scripts\build-scripthook.cmd first.' }
+    $bundle = 'target\vise\bundle'
+    if (!(Test-Path -LiteralPath "$bundle\vise\SOURCE.txt")) { throw 'Run scripts\build-vise.cmd first.' }
     $files = @('LICENSE','UPSTREAM.md','docs\launcher.md','docs\branding\icon.png',
         'scripts\launcher-core.ps1','scripts\launcher-runtime.ps1',
-        'scripts\vodka-test.cmd','scripts\vodka-test.ps1','target\release\vicemp.dll','target\release\vicemp-server.exe',
+        'scripts\vodka-test.cmd','scripts\vodka-test.ps1','target\release\vicemp.dll','target\release\vicemp_vise.dll','target\release\vicemp-server.exe',
         'target\release\THIRD-PARTY-NOTICES.txt')
     # The shipped server resources (the example and the freeroam gamemode); a hosted server runs
     # them from here and keeps their stored data in its own host folder.
     $files += @(Get-ChildItem -LiteralPath 'server\resources' -File -Recurse |
         ForEach-Object { $_.FullName.Substring($root.Length + 1) } | Sort-Object)
-    foreach ($item in 'ScriptHookVI.dll','shvi\shvi_crash.exe','shvi\SOURCE.txt','shvi\natives\1794606036.json') {
-        $files += "$bundle\$item"
+    # VISE, built by scripts\build-vise.ps1: its core, profiles, ViceMP's vise.ini, licences, source.
+    $hashed = 'vise_core.dll','profiles\1.0.2.1.json','profiles\natives.1.0.2.1.json'
+    foreach ($item in $hashed + 'vise.ini','SOURCE.txt') { $files += "$bundle\vise\$item" }
+    foreach ($notice in 'VISE-MIT','ViceHook-MIT','DearImGui-MIT') { $files += "$bundle\vise\licenses\$notice.txt" }
+    $source = [IO.File]::ReadAllText("$root\$bundle\vise\SOURCE.txt")
+    foreach ($item in $hashed) {
+        $hash = (Get-FileHash -LiteralPath "$bundle\vise\$item").Hash.ToLowerInvariant()
+        if (!$source.Contains("$hash  $item")) { throw "VISE bundle hash mismatch: $item" }
     }
-    foreach ($notice in 'DearImGui','MinHook','NativeDB-CC-BY-4.0','ScriptHookVI-GPL-3.0','Zycore','Zydis') {
-        $files += "$bundle\shvi\licenses\$notice.txt"
-    }
-    $source = [IO.File]::ReadAllText("$root\$bundle\shvi\SOURCE.txt")
-    foreach ($item in 'ScriptHookVI.dll','shvi\shvi_crash.exe','shvi\natives\1794606036.json') {
-        $hash = (Get-FileHash -LiteralPath "$bundle\$item").Hash.ToLowerInvariant()
-        if (!$source.Contains("$hash  $item")) { throw "ScriptHook bundle hash mismatch: $item" }
-    }
+    if ([IO.File]::ReadAllText("$root\$bundle\vise\vise.ini") -notmatch '(?m)^enable_save_blob = false\r?$') { throw 'vise.ini must keep enable_save_blob = false' }
     $work = "$root\target\launcher-build"
     [void][IO.Directory]::CreateDirectory($work)
     [IO.File]::WriteAllLines("$work\files.txt",[string[]]$files,[Text.UTF8Encoding]::new($false))

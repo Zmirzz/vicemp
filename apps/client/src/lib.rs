@@ -1,7 +1,7 @@
 //! `vicemp.dll`: the ViceMP client plugin.
 //!
-//! It is loaded as a ScriptHook VI plugin (`shvi\plugins\vicemp.asi`, ARCHITECTURE.md D10),
-//! or, without ScriptHook VI, by Vodka from its `mods` folder.
+//! It is loaded as a ScriptHook VI–ABI plugin by VISE (`vise\plugins\vicemp.asi`, ARCHITECTURE.md D10),
+//! or, without VISE, by Vodka from its `mods` folder.
 //!
 //! **Current scope (Phase 2 step 3).** The plugin loads, writes `vicemp.log` beside itself, waits
 //! for the title image, identifies the game build through `vicemp-vodka-adapter` and logs the
@@ -159,9 +159,11 @@ pub fn plugin_main(log: &log::Log) {
                 watch_ticks(log, &SHVI, TICK_REPORT_EVERY, None, reading.then_some(&PLAYER));
             });
         }
-        Shared::REFUSED => log.line("game-thread tick: off (ViceMP refused ScriptHook VI's load call; shvi.log has the reason)"),
+        Shared::REFUSED => {
+            log.line("game-thread tick: off (ViceMP refused the script host's load call; vise.log has the reason)")
+        }
         _ => {
-            log.line("game-thread tick: off (not loaded by ScriptHook VI)");
+            log.line("game-thread tick: off (not loaded by VISE)");
             log.line("multiplayer session not started: no game-thread tick");
         }
     }
@@ -192,7 +194,7 @@ pub fn watch_ticks(log: &log::Log, shared: &Shared, every: Duration, reports: Op
         log.line(&format!("ticks: {report} (total {})", now.count));
         let s = spawn::stage();
         if s != spawn_seen {
-            log.line(&format!("experiment spawn-ped: {} (details in shvi.log)", s.text()));
+            log.line(&format!("experiment spawn-ped: {} (details in vise.log)", s.text()));
             spawn_seen = s;
         }
         if let Some(slot) = player {
@@ -411,7 +413,7 @@ mod shvi_entry_state {
             1 => {
                 Some("experiment read-player: on (PLAYER_PED_ID, GET_ENTITY_COORDS, GET_ENTITY_ROTATION; read only, logged raw)")
             }
-            2 => Some("experiment read-player: off, a native it needs is not in this build's table (see shvi.log)"),
+            2 => Some("experiment read-player: off, a native it needs is not in the script host's native table (see vise.log)"),
             3 => Some("experiment read-player: off, ScriptHook VI's online guard has latched"),
             _ => None,
         }

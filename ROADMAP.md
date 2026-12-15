@@ -40,7 +40,9 @@ multiplayer without an isolated data folder.
    counts (`crates/scripthook`); **seen running in the game 2026-12-13** (COMPATIBILITY.md §5).
 4. Investigate a native-call host as a Vodka plugin (RESEARCH.md §5). Prefer named, checkable
    natives over raw addresses. **Chosen**: ScriptHook VI (D10); natives by name, each checked
-   with `native_exists` at load (`crates/scripthook/src/natives.rs`).
+   with `native_exists` at load (`crates/scripthook/src/natives.rs`). **2026-12-15**: its
+   repository went offline; VISE, an MIT host of the same plugin ABI, is bundled in its place
+   (RESEARCH.md §9.1), started from the portable folder by `vicemp_vise.dll`. Not yet run in game.
 5. Verify, one at a time: read local player position/rotation; create a remote ped; move it;
    delete it. Each becomes a `Capability` only with a reproducible test. **Position read seen in
    the game 2026-12-13** (COMPATIBILITY.md §5): the opt-in experiment `vodka-test.cmd -ReadPlayer`
@@ -102,7 +104,10 @@ Client scripts only sandboxed, never native.
 - [x] Example gamemode `freeroam` (`server/resources/freeroam`): teleports, saved spots, weapons,
       passive mode, solo worlds, time and weather. Tested with simulated players; vehicle spawning
       waits for vehicle sync
-- [ ] Run `freeroam` and a weapon order in the game; name the weapon hashes that work
+- [ ] Run ViceMP under VISE in the game (check 0 of `docs/testing/in-game-session.md`)
+- [ ] Weapon gifts under VISE: VISE lacks the native task and pins they use; needs another,
+      cited way to give an item, then a run in the game
+- [ ] Run `freeroam` in the game; name the weapon hashes that work
 - [x] Opt-in client scripts from local portable source. Sandboxed Luau on a separate worker reads
       bounded, read-only session snapshots. Tested without the game.
 - [ ] Verify the client script worker under Vodka during a portable session.

@@ -6,7 +6,7 @@
 #   scripts\vodka-test.cmd -DryRun    print what would run, start nothing
 #   scripts\vodka-test.cmd -Probe 192.168.0.10:7788   the plugin joins that server once, logs
 #                                      the answer to vicemp.log and leaves (VICEMP_PROBE)
-#   scripts\vodka-test.cmd -NoScriptHook   run without the bundled ScriptHook VI
+#   scripts\vodka-test.cmd -NoVise         run without the bundled VISE (-NoScriptHook still works)
 #   scripts\vodka-test.cmd -ReadPlayer     experiment: the plugin reads the player's position and
 #                                      rotation (read-only natives) and logs them raw
 #                                      (VICEMP_EXPERIMENT=read-player)
@@ -21,10 +21,13 @@
 #                                      trusts the server's key and remembers it in
 #                                      portable\known_servers.txt; later joins refuse another key
 #
-# ScriptHook VI (built by scripts\build-scripthook.cmd) is copied into portable\mods, and the
-# plugin goes in as its plugin, portable\mods\shvi\plugins\vicemp.asi (ARCHITECTURE.md D10).
-# Logs: portable\mods\shvi\shvi.log and portable\mods\shvi\plugins\vicemp.log. With
-# -NoScriptHook the plugin is portable\mods\vicemp.dll, loaded by Vodka, and has no tick.
+# VISE (built by scripts\build-vise.cmd) is copied into portable\mods\vise, with its loader
+# portable\mods\vicemp_vise.dll (cargo build --release -p vicemp-vise-loader), which Vodka loads
+# and which starts VISE with portable\mods\vise as its root. The plugin goes in as a VISE
+# ScriptHook VI plugin, portable\mods\vise\plugins\vicemp.asi (ARCHITECTURE.md D10). VISE's own
+# xinput1_4.dll proxy is never used: nothing goes beside vodka.exe. Logs: portable\mods\
+# vicemp_vise.log, portable\mods\vise\vise.log and portable\mods\vise\plugins\vicemp.log. With
+# -NoVise the plugin is portable\mods\vicemp.dll, loaded by Vodka, and has no tick.
 #
 # vodka.exe, the game folder and the launch options (console, resolution, DLC, graphics, pad)
 # come from portable\launch.json once imported (scripts\import-settings.cmd), else they are
@@ -33,13 +36,13 @@
 # `prepare_command` (commit ad61e45734ef790fe2de3f16e425eb566e48fc2d), with these replaced:
 #   LARP_DATA_DIR     -> portable\data      (test saves, Vodka settings.ini)
 #   LARP_CACHE_DIR    -> portable\cache     (shaders; the first run rebuilds it unless copied)
-#   LARP_MODS_DIR     -> portable\mods      (ScriptHookVI.dll, shvi\, vicemp)
+#   LARP_MODS_DIR     -> portable\mods      (vicemp_vise.dll, vise\, vicemp)
 #   LARP_MNK_BINDINGS -> portable\bindings.ini, always: Vodka creates defaults there when it is
 #                        missing and saves in-game rebinds there (larp-hle mnk.rs); left unset,
 #                        it would use a bindings.ini beside vodka.exe
 # Not applied: the MFG unlocker (the launcher writes a file beside vodka.exe for it).
 [CmdletBinding()]
-param([switch]$DryRun, [string]$Portable, [string]$Probe, [switch]$NoScriptHook, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name, [string]$ServerKey, [switch]$ClientScripts, [switch]$LarpCity)
+param([switch]$DryRun, [string]$Portable, [string]$Probe, [Alias('NoScriptHook')][switch]$NoVise, [switch]$ReadPlayer, [switch]$SpawnPed, [string]$Server, [string]$Name, [string]$ServerKey, [switch]$ClientScripts, [switch]$LarpCity)
 
 $ErrorActionPreference = 'Stop'
 function Fail([string]$msg) { Write-Host "vodka-test: $msg" -ForegroundColor Red; exit 1 }
@@ -88,11 +91,19 @@ if (Opt $launch 'disableNativeMods' $false) { Fail "native mods are disabled in 
 if (Test-Path -LiteralPath (Join-Path $root 'mods\vicemp.dll')) { Fail "found vicemp.dll in $root\mods; remove it: ViceMP loads only from its portable mods folder" }
 $dll = Join-Path $repo 'target\release\vicemp.dll'
 if (-not (Test-Path -LiteralPath $dll)) { Fail "$dll not found; build it: cargo build --release -p vicemp-client" }
-# Vodka loads its own mods folder as well as ours: a ScriptHook VI there would start twice.
-if (Test-Path -LiteralPath (Join-Path $root 'mods\ScriptHookVI.dll')) { Fail "found ScriptHookVI.dll in $root\mods; ViceMP brings its own in its portable mods folder. Move yours out of $root\mods for test runs" }
-if (($ReadPlayer -or $SpawnPed -or $Server) -and $NoScriptHook) { Fail '-ReadPlayer, -SpawnPed and -Server need ScriptHook VI (natives are called through it); drop -NoScriptHook' }
-$shvi = Join-Path $repo 'target\scripthook-vi\bundle'
-if (-not $NoScriptHook -and -not (Test-Path -LiteralPath (Join-Path $shvi 'ScriptHookVI.dll'))) { Fail "$shvi not found; build it: scripts\build-scripthook.cmd (or run with -NoScriptHook)" }
+# Vodka loads its own mods folder as well as ours, and a VISE installed beside vodka.exe
+# (its xinput1_4.dll proxy) starts with every run: either would start a second script host.
+# ViceMP brings its own; it never moves the player's files, it only stops.
+foreach ($f in 'mods\ScriptHookVI.dll', 'mods\vicemp_vise.dll', 'mods\vise_core.dll', 'xinput1_4.dll', 'vise_core.dll') {
+    if (Test-Path -LiteralPath (Join-Path $root $f)) { Fail "found $root\$f; ViceMP brings its own script host (VISE) in its portable mods folder. Use a copy of the runner without it for test runs" }
+}
+if (($ReadPlayer -or $SpawnPed -or $Server) -and $NoVise) { Fail '-ReadPlayer, -SpawnPed and -Server need VISE (natives are called through it); drop -NoVise' }
+$vise = Join-Path $repo 'target\vise\bundle'
+$loader = Join-Path $repo 'target\release\vicemp_vise.dll'
+if (-not $NoVise) {
+    if (-not (Test-Path -LiteralPath (Join-Path $vise 'vise\vise_core.dll'))) { Fail "$vise not found; build it: scripts\build-vise.cmd (or run with -NoVise)" }
+    if (-not (Test-Path -LiteralPath $loader)) { Fail "$loader not found; build it: cargo build --release -p vicemp-vise-loader" }
+}
 
 # ---- portable folders --------------------------------------------------------------------
 $data = Join-Path $Portable 'data'; $cache = Join-Path $Portable 'cache'; $mods = Join-Path $Portable 'mods'
@@ -110,19 +121,23 @@ $marker = Join-Path $data 'vicemp-test-data.txt'   # the plugin refuses multipla
 if (-not $DryRun) {
     foreach ($d in $data, $cache, $mods) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
     if (-not (Test-Path -LiteralPath $marker)) { Set-Content -LiteralPath $marker -Value 'ViceMP test data folder. Saves here are test saves, not your own.' }
-    # Exactly one copy of the plugin, where its loader looks; earlier runs' copies are ours.
-    $shviDll = Join-Path $mods 'ScriptHookVI.dll'
+    # Exactly one copy of the plugin and one script host, where their loaders look; earlier
+    # runs' copies are ours. ScriptHookVI.dll and shvi\plugins\vicemp.asi are left from before
+    # ViceMP moved to VISE.
+    $loaderDst = Join-Path $mods 'vicemp_vise.dll'
     $asOwn = Join-Path $mods 'vicemp.dll'
-    $asPlugin = Join-Path $mods 'shvi\plugins\vicemp.asi'
-    if ($NoScriptHook) {
-        foreach ($f in $shviDll, $asPlugin) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f } }
+    $asPlugin = Join-Path $mods 'vise\plugins\vicemp.asi'
+    foreach ($f in (Join-Path $mods 'ScriptHookVI.dll'), (Join-Path $mods 'shvi\plugins\vicemp.asi')) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f } }
+    if ($NoVise) {
+        foreach ($f in $loaderDst, $asPlugin) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f } }
         Copy-Item -LiteralPath $dll -Destination $asOwn -Force
     } else {
         if (Test-Path -LiteralPath $asOwn) { Remove-Item -LiteralPath $asOwn }
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $asPlugin) | Out-Null
         Copy-Item -LiteralPath $dll -Destination $asPlugin -Force
-        Get-ChildItem -LiteralPath $shvi -Recurse -File | ForEach-Object {
-            $dst = Join-Path $mods $_.FullName.Substring($shvi.Length + 1)
+        Copy-Item -LiteralPath $loader -Destination $loaderDst -Force
+        Get-ChildItem -LiteralPath $vise -Recurse -File | ForEach-Object {
+            $dst = Join-Path $mods $_.FullName.Substring($vise.Length + 1)
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
             Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
         }
@@ -260,8 +275,8 @@ if ($DryRun) { Write-Host 'Dry run: nothing started, nothing written.'; exit 0 }
 
 foreach ($k in $managed + 'VICEMP_PROBE', 'VICEMP_EXPERIMENT', 'VICEMP_SERVER', 'VICEMP_NAME', 'VICEMP_SERVER_KEY', 'VICEMP_PORTABLE', 'VICEMP_CLIENT_SCRIPTS') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
 foreach ($k in $envs.Keys) { Set-Item -LiteralPath "Env:$k" -Value $envs[$k] }
-$pluginLog = if ($NoScriptHook) { Join-Path $mods 'vicemp.log' } else { Join-Path $mods 'shvi\plugins\vicemp.log' }
-Write-Host "Starting. The plugin log is $pluginLog$(if (-not $NoScriptHook) { "; ScriptHook VI's is $(Join-Path $mods 'shvi\shvi.log')" })"
+$pluginLog = if ($NoVise) { Join-Path $mods 'vicemp.log' } else { Join-Path $mods 'vise\plugins\vicemp.log' }
+Write-Host "Starting. The plugin log is $pluginLog$(if (-not $NoVise) { "; VISE's is $(Join-Path $mods 'vise\vise.log'), its loader's $(Join-Path $mods 'vicemp_vise.log')" })"
 $quoted = $argv | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }
 $p = Start-Process -FilePath $vodka -ArgumentList $quoted -WorkingDirectory $root -NoNewWindow -PassThru -Wait
 exit $p.ExitCode

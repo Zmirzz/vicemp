@@ -20,7 +20,7 @@ written; **[open]** not decided.
 | D7 | **Std UDP, no Tokio** in the server for now. | One socket, one loop; Tokio adds nothing until there is concurrent I/O (HTTP query, master server). Revisit then. |
 | D8 | **Server scripting in Luau** (2026-12-13; was deferred). One sandboxed Luau state per resource (mlua, `crates/scripting`), with a memory cap and a time budget per call through Luau's interrupt. Scripts only queue actions the server applies; they never touch its state directly. | Luau has the sandbox and interrupt built in (RESEARCH.md §7), which "scripts run with resource limits" needs; Lua 5.4 would need both added. The action queue keeps the sans-IO server testable with scripts. `docs/scripting.md`. |
 | D9 | **Portable, and never touch an existing setup.** ViceMP keeps its own settings, saves, cache, mods and (later) launcher under its own folder (`portable\`), and never writes to a player's Vodka data, cache, mods folder or launcher settings. Reading them (to find `vodka.exe` and the game, or to import settings by copying when the player asks) is the most it does. | A working Vodka setup is hard for players to get right; ViceMP must not be able to break their singleplayer saves or settings. RESEARCH.md §3.4. |
-| D10 | **The game side goes through ScriptHook VI, bundled.** ViceMP hooks no game code itself: the frame tick and native calls come from ScriptHook VI's plugin ABI (`tick_register`, natives by name). ViceMP builds ScriptHook VI unmodified from a pinned commit and ships it in its portable `mods` folder. | Vodka cannot share a hook site, and a second hook on `script_call` would clash with players who run ScriptHook VI. Its thread pinning is verified in game (under another layer). Pinning one version means everyone runs what was tested. RESEARCH.md §9; not yet run under Vodka. |
+| D10 | **The game side goes through VISE, bundled, over the ScriptHook VI plugin ABI.** ViceMP hooks no game code itself: the frame tick and native calls come from the ScriptHook VI plugin ABI (`tick_register`, natives by name), served by VISE's MIT clean-room host. ViceMP builds VISE unmodified from a pinned commit and ships it in its portable `mods` folder, started by its own loader (`vicemp_vise.dll`), never by VISE's `xinput1_4.dll` proxy beside the runner (D9). | Vodka cannot share a hook site, and a second hook on `script_call` would clash with players who run a script host. The ABI table layout matches ScriptHook VI's through `ped_create` (checked offset by offset against `sdk/compat/shvi/shvi.h`); VISE stubs `script_native_task` and object pins, so weapon gifts are off. Pinning one version means everyone runs what was tested. ScriptHook VI (GPL) was the host until 2026-12-15, when its repository went offline. RESEARCH.md §9; VISE not yet run under Vodka. |
 | D11 | **Client scripts are local and opt-in.** A separate Luau worker reads `client.lua` from the client's portable folder. It receives copies of session data through a one-slot, nonblocking channel and exposes read-only snapshots and bounded logging. | The client can expose session data to local extensions while keeping script execution and disk I/O off the game and network threads. The wire protocol carries data only. |
 
 ## 2. Components
@@ -35,9 +35,9 @@ written; **[open]** not decided.
                      └───────────────▲───────────────────────────┬─────────────┘
                                      │ UDP v3, sealed (Noise NX) │
 ┌────────────────────────────────────┴───────────────────────────▼─────────────┐
-│ client plugin vicemp.dll (apps/client), a ScriptHook VI plugin (D10)         │
+│ client plugin vicemp.dll (apps/client), a VISE (ShVI ABI) plugin (D10)       │
 │  network thread: client-core::ClientSession (sans-IO) + UdpSocket  [designed]│
-│  game thread   : ScriptHook VI tick → GameThreadQueue → GameApi    [designed]│
+│  game thread   : VISE tick → GameThreadQueue → GameApi             [designed]│
 │  today         : identifies the build; the tick only counts           [built]│
 └──────────────────────────────────────────────────────────────────────────────┘
 ```

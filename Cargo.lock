@@ -979,6 +979,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vicemp-vise-loader"
+version = "0.3.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "vicemp-vodka-adapter"
 version = "0.3.0"
 dependencies = [

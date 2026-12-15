@@ -11,8 +11,14 @@
 //!   the call and returns zeroed cells, never null. Both buffers it can return hold four cells
 //!   (`g_zero[4]`, `core_main.cpp:120`; `ret_[4]`, `core/invoker.h:148`), so reading two is safe.
 //!
-//! Which natives exist and what they mean comes from ScriptHook VI's native table for the build
-//! (`shvi\natives\1794606036.json`, bundled). ViceMP checks each with `native_exists` before use.
+//! Which natives exist comes from the script host's native table. ViceMP's host is VISE, whose
+//! ScriptHook VI bridge takes the same engine-hash ids (`SHVI_ENGINE_HASH_TAG` in
+//! `sdk/compat/shvi/shvi.h`) and resolves their low 32 bits against the joaat of each name in its
+//! map, with and without the `NAMESPACE::` prefix (`resolve_shvi_hash` in
+//! `compat/scripthookvi/src/shvi_bridge.cpp`; `core/src/native_registry.cpp:735-746`); the map is
+//! `profiles\natives.1.0.2.1.json` (bundled), all VISE commit `e3be05ee3bf494edc08623b4a35f9392225013b2`.
+//! Every name below is in that map except `VI_GIVE_ITEM_TO_PED_ASYNC`. ViceMP checks each with
+//! `native_exists` before use. What the natives mean is still cited from ScriptHook VI.
 //! ScriptHook VI's `docs/TRAINER.md` records `PLAYER_PED_ID` and `GET_ENTITY_COORDS` as checked in
 //! a running game (2026-11-25, "real position, updated as the game moved the player");
 //! `GET_ENTITY_ROTATION` is in the table but not recorded as checked there.
@@ -91,8 +97,8 @@ pub const SESSION_NATIVES: [&str; 6] = [
 /// (`docs/TRAINER.md`, "Checked in the running game": `SET_CLOCK_TIME` 08:00 to 09:00,
 /// `SET_ENTITY_HEALTH` and `GET_ENTITY_MAX_HEALTH` 130/130 to 200/200, kill nearby peds "health 150
 /// to 0", weather types each giving their own read-back). The heading pair and
-/// `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS` are added from the full table by
-/// `scripts/build-scripthook.ps1`: `GET_ENTITY_HEADING` was read in game (radians: "3.8 for a forward
+/// `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS` were added from ScriptHook VI's full table (and are in
+/// VISE's map): `GET_ENTITY_HEADING` was read in game (radians: "3.8 for a forward
 /// vector at 219 degrees", `samples/trainer/trainer.hpp:113`); `SET_ENTITY_HEADING` takes radians in
 /// the code but was not confirmed by read-back (`docs/TRAINER.md`); the event blocker is named by
 /// its code position only and has not run in game.
@@ -122,8 +128,11 @@ pub const ACTION_NATIVES: [(&str, u16); 6] = [
     ("IS_PED_RELOADING", 1 << 7),
 ];
 
-/// The natives the session needs to give the local player weapons, both added from ScriptHook VI's
-/// full table by `scripts/build-scripthook.ps1`. `VI_GIVE_ITEM_TO_PED_ASYNC` (10 cells: ped, the
+/// The natives the session needs to give the local player weapons, as ScriptHook VI's trainer
+/// does. **Off under VISE:** `VI_GIVE_ITEM_TO_PED_ASYNC` is not in VISE's map, and VISE's bridge
+/// answers `script_native_task` and `script_object_pin` with `SHVI_E_UNSUPPORTED`
+/// (`shvi_bridge.cpp:866-876, 996-1003` at VISE `e3be05e`), so the capability is not offered.
+/// `VI_GIVE_ITEM_TO_PED_ASYNC` (10 cells: ped, the
 /// item block, cancellation token, task type) is never called directly: it goes through the host's
 /// `script_native_task` ([`crate::Fiber::give_item`]), as ScriptHook VI's trainer does; its record
 /// (`docs/TRAINER.md` §5): `HAS_PED_GOT_WEAPON` for `0x9B877501` went from 0 to 1, and giving every

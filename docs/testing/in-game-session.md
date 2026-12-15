@@ -11,10 +11,10 @@ Nothing here has passed yet. Each step says what would count as a pass.
 
 ## Before you start
 
-1. Build the release binaries: `cargo build --release -p vicemp-server -p vicemp-client`.
-2. Rebuild the ScriptHook VI bundle with `scripts\build-scripthook.cmd`. Since protocol 5 the
-   bundled native table also needs `VI_GIVE_ITEM_TO_PED_ASYNC` and `HAS_PED_GOT_WEAPON`. Without
-   them the session logs that weapons are unsupported and goes on without them.
+1. Build the release binaries:
+   `cargo build --release -p vicemp-server -p vicemp-client -p vicemp-vise-loader`.
+2. Build the VISE bundle with `scripts\build-vise.cmd`. ViceMP now runs on VISE, not ScriptHook
+   VI, and nothing has run under VISE in game yet, so check 0 below comes first.
 3. Start the server with the freeroam gamemode:
    `target\release\vicemp-server.exe --config server\server.toml`, then type `start freeroam`.
    Copy the `server key` line from its output.
@@ -24,21 +24,22 @@ Nothing here has passed yet. Each step says what would count as a pass.
 
    Load the test save in each.
 
-The logs are `portable\mods\shvi\plugins\vicemp.log` and
-`portable2\mods\shvi\plugins\vicemp.log` (and `shvi.log` beside each), plus the server's output.
+The logs are `portable\mods\vise\plugins\vicemp.log` and
+`portable2\mods\vise\plugins\vicemp.log`, VISE's `vise.log` one folder up from each, the loader's
+`vicemp_vise.log` in each `mods` folder, plus the server's output.
 
 ## The checks
 
 | # | Do | A pass looks like | Row it settles |
 |---|----|-------------------|----------------|
+| 0 | Start alpha alone first, load the save, play a minute | `vicemp_vise.log`: "started VISE". `vise.log`: the game image matched and plugins loaded, including `vicemp.asi`. `vicemp.log`: a game-thread tick rate. Mouse aim, vehicles and frame generation still work | VISE as the script host under Vodka (RESEARCH.md §9.1) |
 | 1 | Wait for both to join | Server: both joined. Each client log has "session" lines and no refusal | Protocol 5 and the encrypted channel in game (Phase 4 row "Plugin over the encrypted channel") |
 | 2 | Walk and turn in alpha, watch bravo's screen | bravo's copy of alpha follows and **faces the same way** | Facing (Phase 2 step 5) |
 | 3 | Press T in alpha, type `hello`, Enter | The line shows in both games' chat box | Chat box |
 | 4 | Hold Tab in each | A scoreboard with both names, ids and pings. Note whether 32-character names fit | Scoreboard |
 | 5 | In alpha's chat: `/help`, `/goto bravo`, `/savepos`, walk away, `/loadpos` | Replies in chat; alpha lands beside bravo, then back at the saved spot | Server teleport through ViceMP, freeroam |
 | 6 | Server console: `health 2 50`, then `/heal` from that player | Health drops to 50, then back to full | SetLocalHealth through ViceMP |
-| 7 | Server console: `weapon 1 0x9B877501` | alpha holds or can select a new weapon. About 5 s later alpha's log says `weapon 0x9B877501: the player has it` | GiveWeapon |
-| 8 | Server console: `weapons test 1` (about 5 min) | alpha's log has one "has it / does not have it" line per weapon. Note which weapon each accepted hash gave. Those become `[config.weapon_names]` | Naming the weapon hashes |
+| 7 | Server console: `weapon 1 0x9B877501` | Under VISE, expected to do nothing in game: alpha's `vicemp.log` says once `game adapter lacks GiveWeapon: ... cannot give this player weapons` and the session carries on (VISE lacks the native task; RESEARCH.md §9.1). Any other outcome is worth noting | GiveWeapon stays off under VISE |
 | 9 | Attack bravo from alpha until bravo dies | bravo dies. Note whether alpha's game shows bravo's character dying. Server: `bravo was killed by alpha` | Remote death rendering |
 | 10 | Let bravo respawn (the game's own respawn) | bravo's character comes back for alpha, at the new place | Respawn |
 | 11 | `/time 22 0` and `/weather RAIN` from either | Both games change | SetWorldTime / SetWeather through ViceMP |
@@ -54,5 +55,5 @@ Check that your real saves, launcher settings and keybinds are unchanged, as on 
 send the three logs and your notes, or add a COMPATIBILITY.md §5 row per check with the date,
 the commit, what you did and what you saw.
 
-Not covered: two machines (Phase 2 acceptance) and what other players see of a weapon (not
-synced yet).
+Not covered: two machines (Phase 2 acceptance), weapon gifts and naming the weapon hashes (off
+under VISE), and what other players see of a weapon (not synced yet).

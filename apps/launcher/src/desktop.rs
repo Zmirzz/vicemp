@@ -61,7 +61,7 @@ pub fn status() -> Result<V> {
 }
 pub fn client_log(city: bool) -> Result<PathBuf> {
     let dir = if city { runtime(true)?.0.parent().unwrap().parent().unwrap().to_owned() } else { base().into() };
-    Ok(dir.join(r"mods\shvi\plugins\vicemp.log"))
+    Ok(dir.join(r"mods\vise\plugins\vicemp.log"))
 }
 pub fn presence(id: &str) -> Result<V> {
     let mut ipc = IPC.lock().map_err(err)?;

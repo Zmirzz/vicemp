@@ -2,17 +2,17 @@
 
 Place `ViceMP.exe` in its own writable local folder on 64-bit Windows 10/11, outside the
 game and any runtime installation. Keep the path short. Launch the EXE directly. No checkout,
-Rust installation or separate ScriptHook build is needed by the player. The browser and host
+Rust installation or separate VISE build is needed by the player. The browser and host
 work without game files. The unsigned EXE uses Tauri 2, Rust and a bundled React UI. Windows must have
 WebView2 installed. WebView2 data lives in `portable\webview`. Windows PowerShell remains
 necessary for the game wrapper, local runtime installer, hardware query and PortWatch.
 
-On startup the EXE extracts the wrappers, server, client, ScriptHook, the server resources
+On startup the EXE extracts the wrappers, server, client, VISE and its loader, the server resources
 (`server\resources`: `example` and the `freeroam` gamemode) and notices into
 `portable\app\<package-id>`. `target\release\THIRD-PARTY-NOTICES.txt` there holds the licence
 texts of the Rust crates built into the server and client (`scripts\third-party-notices.ps1`
-writes it at package time and fails when a crate has no licence file); ScriptHook VI's are in
-`shvi\licenses`. It checks cached files against the embedded copies and
+writes it at package time and fails when a crate has no licence file); VISE's and Dear ImGui's
+are in `target\vise\bundle\vise\licenses`. It checks cached files against the embedded copies and
 repairs missing or changed files. Only one launcher can use a folder at once. Keep the folder
 private. To update the launcher, close it and replace the EXE with a trusted local build.
 The profile and installed runtimes stay beside it. Old app caches are retained.
@@ -21,7 +21,7 @@ Discover artwork is bundled locally from Unsplash ([bay](https://images.unsplash
 
 ### Build from source
 
-Build ScriptHook once with `scripts\build-scripthook.cmd` as described in
+Build VISE once with `scripts\build-vise.cmd` as described in
 [CONTRIBUTING](../CONTRIBUTING.md). Then run the following from the repository root.
 
 Use Node.js 24, Rust with MSVC, Windows Build Tools and local dependency caches.
@@ -35,7 +35,7 @@ $test = Start-Process .\target\standalone\ViceMP.exe -ArgumentList '--self-test'
 $test.ExitCode
 ~~~
 
-The build script compiles the server and client, verifies ScriptHook hashes and embeds an
+The build script compiles the server and client, verifies the VISE bundle hashes and embeds an
 explicit file list in the Tauri binary. `ViceMP.cmd` opens the built executable. The
 `--self-test` mode renders the five React views, exercises the Tauri bridge and starts,
 queries and stops a password-protected test host on loopback. It writes `portable\self-test.log`.

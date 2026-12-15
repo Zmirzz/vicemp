@@ -12,6 +12,7 @@ members = [
     "crates/client-core",
     "apps/server",
     "apps/client",
+    "apps/vise-loader",
     "tools/bot",
     "crates/scripting",
     "tests/integration",

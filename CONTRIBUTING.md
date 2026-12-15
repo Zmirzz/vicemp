@@ -23,8 +23,8 @@ stays under `<ViceMP>\portable\` (git-ignored; `VICEMP_PORTABLE` or `-Portable` 
 never into the Vodka launcher's folder).
 
 ```bat
-cargo build --release -p vicemp-client
-scripts\build-scripthook.cmd            (once: build the bundled ScriptHook VI)
+cargo build --release -p vicemp-client -p vicemp-vise-loader
+scripts\build-vise.cmd                  (once: build the bundled VISE)
 scripts\import-settings.cmd              (optional, once: copy your Vodka settings in)
 scripts\vodka-test.cmd -DryRun           (show what would run)
 scripts\vodka-test.cmd                   (start the game)
@@ -38,18 +38,19 @@ slow first run). `-From LarpCity -LarpCityRoot <your Larp folder>` imports a Lar
 imported, its format differs. Your files are only read, saves are never imported, earlier
 imports are kept unless you pass `-Force`, and `-DryRun` shows what would be copied.
 
-**ScriptHook VI** (RESEARCH.md §9) is bundled: `scripts/build-scripthook.ps1` clones it at the
-pinned commit, refuses a modified checkout, builds it with Visual Studio 2022/2026 or its Build
-Tools (MSVC, MASM, CMake, Ninja), runs its tests and assembles `target\scripthook-vi\bundle`:
-`ScriptHookVI.dll`, `shvi\shvi_crash.exe`, the NativeDB for build 1794606036, every licence the
-binaries need and `shvi\SOURCE.txt` (commit, hashes). Its sample plugins are left out. The test
-launcher copies the bundle into `portable\mods`; `-NoScriptHook` runs without it. The upstream
-repository answered 404 on 2026-12-15, so a fresh clone needs `-Url <copy>` or
-`VICEMP_SHVI_URL` naming a git copy of the same commit (the hash is still checked; CI reads the
-repository variable `SHVI_SOURCE_URL`). `-ReadPlayer`
+**VISE** (ARCHITECTURE.md D10), an MIT clean-room host of the ScriptHook VI plugin ABI, is
+bundled: `scripts/build-vise.ps1` clones it at the pinned commit (`-Url` or `VICEMP_VISE_URL` for
+a mirror; the hash is still checked), refuses a modified checkout, builds it with Visual Studio
+2022/2026 or its Build Tools (MSVC, CMake, Ninja), runs its 74 tests and assembles
+`target\vise\bundle\vise`: `vise_core.dll`, the build profile and native map for 1.0.2.1,
+ViceMP's `vise.ini` (story-save hooking off), every licence the binary needs and `SOURCE.txt`
+(commit, hashes). VISE's `xinput1_4.dll` proxy, menu and other plugins are left out. The test
+launcher copies the bundle into `portable\mods\vise` with ViceMP's loader `vicemp_vise.dll` (it
+starts VISE with that folder as its root); `-NoVise` runs without it. ScriptHook VI itself was the
+host until its repository went offline on 2026-12-15. `-ReadPlayer`
 turns on the read-only player read experiment (position and rotation in `vicemp.log`).
 `-SpawnPed` creates one ped 2 m from the player once a save is loaded, watches it for 10 s and
-deletes it (each step in `shvi.log`, the stage reached in `vicemp.log`); the two may be combined.
+deletes it (each step in `vise.log`, the stage reached in `vicemp.log`); the two may be combined.
 Two copies of the game on one PC: `scripts\new-portable.cmd -To portable2` copies ViceMP's portable
 folder (test saves, cache, launch options, key bindings; ~19 GB), then start
 `scripts\vodka-test.cmd` and `scripts\vodka-test.cmd -Portable portable2`. Each copy writes only its
@@ -65,7 +66,8 @@ apply to both. Everything between them is encrypted (`crates/secure`): the serve
 `server\server.key` on its first start and logs its public key (`server key ...`). The first join
 to a server trusts that key and remembers it in `portable\known_servers.txt`; later joins refuse
 a server with another key. `-ServerKey <64 hex digits>` pins it instead. A
-`ScriptHookVI.dll` in Vodka's own `mods\` stops the launcher (it would start twice).
+script host already in the runner (`xinput1_4.dll` or `vise_core.dll` beside `vodka.exe`, or
+`ScriptHookVI.dll` in Vodka's own `mods\`) stops the launcher: it would start a second one.
 
 **Local client scripts.** Add a UTF-8 `client.lua` to the portable folder you are using and
 pass `-ClientScripts` alongside `-Server`. `-DryRun` shows whether the opt-in flag would be
@@ -81,7 +83,7 @@ always sets, overriding your environment:
 |----------|--------|-------|
 | `LARP_DATA_DIR` | `portable\data` | test saves (none at first) and Vodka `settings.ini` |
 | `LARP_CACHE_DIR` | `portable\cache` | shader and image cache; rebuilt on the first run unless imported |
-| `LARP_MODS_DIR` | `portable\mods` | the ScriptHook VI bundle and the plugin as `shvi\plugins\vicemp.asi` (copied there), `shvi\shvi.log`, `shvi\plugins\vicemp.log`; with `-NoScriptHook`, `vicemp.dll` and `vicemp.log` |
+| `LARP_MODS_DIR` | `portable\mods` | the loader `vicemp_vise.dll` and its `vicemp_vise.log`, the VISE bundle in `vise\` with the plugin as `vise\plugins\vicemp.asi` (copied there), `vise\vise.log`, `vise\plugins\vicemp.log`; with `-NoVise`, `vicemp.dll` and `vicemp.log` |
 | `LARP_MNK_BINDINGS` | `portable\bindings.ini` | keybinds; Vodka writes defaults if missing and saves rebinds here |
 
 Not applied in test runs: the MFG unlocker (the Vodka launcher writes a file beside `vodka.exe`

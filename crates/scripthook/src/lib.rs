@@ -225,7 +225,7 @@ impl Host {
         unsafe { (self.api.is_blocked.expect("checked"))() != 0 }
     }
 
-    /// One line in the host's `shvi.log`. Interior NULs are replaced.
+    /// One line in the host's log (VISE: `vise.log`). Interior NULs are replaced.
     pub fn log(&self, msg: &str) {
         let line = CString::new(msg.replace('\0', " ")).unwrap_or_default();
         // SAFETY: checked present; a NUL-terminated string valid during the call.

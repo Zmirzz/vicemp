@@ -369,7 +369,8 @@ $actions = @{
         $files = [ordered]@{
             Server=$serverExe
             Client="$repo\target\release\vicemp.dll"
-            ScriptHook="$repo\target\scripthook-vi\bundle\ScriptHookVI.dll"
+            VISE="$repo\target\vise\bundle\vise\vise_core.dll"
+            Loader="$repo\target\release\vicemp_vise.dll"
             Game="$($ui.Game.Text)\game_scarlett_master.exe"
         }
         if ($ui.City.IsChecked -or [IO.File]::Exists($binary)) { $files.Runtime = $binary }
@@ -388,7 +389,7 @@ $actions = @{
     ClientLog = {
         Show-Runtime
         $dir = if ($ui.City.IsChecked) { Split-Path -Parent (Split-Path -Parent $binary) } else { $base }
-        Read-RecentLog "$dir\mods\shvi\plugins\vicemp.log"
+        Read-RecentLog "$dir\mods\vise\plugins\vicemp.log"
     }
     Replay = { if ($ui.History.SelectedItem) { Select-Address $ui.History.SelectedItem.Address } }
     ClearHistory = { $ui.History.Items.Clear(); Save-Profile }

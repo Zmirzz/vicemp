@@ -49,24 +49,33 @@ From **ScriptHook VI** (GPL-3.0-or-later), commit `013488cf5df54dd37fa4eea86fb6b
 | `crates/scripthook/src/natives.rs` | `sdk/include/shvi/shvi.h` `shvi_engine_hash`; `sdk/include/shvi/natives_vi.hpp` | The engine hash, and the cell layout of three natives (`PLAYER_PED_ID`, `GET_ENTITY_COORDS`, `GET_ENTITY_ROTATION`) re-expressed in Rust; the cells of `DOES_ENTITY_EXIST`, `SET_ENTITY_AS_MISSION_ENTITY` and `DELETE_PED` from `nativedb/db/1794606036/natives.json`, and the delete order from `samples/trainer/trainer.hpp`; the call forms of the session's health, heading, clock, weather and event-blocking natives from `natives_vi.hpp`, `natives_full.hpp` and `samples/trainer/trainer.hpp`; the `UI_DRAW_TEXT` / `UI_DRAW_RECT` contract from `sdk/include/shvi/vi_ui.hpp`; the `HAS_PED_GOT_WEAPON` cells from `natives_full.hpp` and its call form from `samples/trainer/trainer.hpp` |
 | `crates/scripthook/src/script.rs` | `sdk/include/shvi/shvi.h` (ABI 1.6-1.12 field order, `script_owner_tick`, `input_block`, `notify`, `ped_create`); `docs/SDK.md`; `docs/TRAINER.md` (model keys) | The table layout through `ped_create` re-expressed in Rust; `script_native_task` and `script_object_pin` / `_unpin` (ABI 1.7, 1.9), and the item block, count modes, reason hash, flag, Task type hash and 5 s pin of `GiveItem` in `samples/trainer/trainer.hpp` (`docs/TRAINER.md` §5). The MurmurHash3 x64_128 code follows Austin Appleby's public-domain reference, checked against three model keys ScriptHook VI cites |
 
+From **VISE** (MIT), commit `e3be05ee3bf494edc08623b4a35f9392225013b2`:
+
+| ViceMP file | Origin | What changed |
+|-------------|--------|--------------|
+| `apps/vise-loader/src/lib.rs` | `core/include/vise/core_runtime.h` (`vise_core_bootstrap`); `adapters/xinput1_4/proxy.cpp` (load beside, bootstrap from a thread) | The same start sequence re-expressed in Rust, from ViceMP's portable `mods` folder instead of a proxy beside the runner |
+| `crates/scripthook/src/natives.rs` (notes) | `compat/scripthookvi/src/shvi_bridge.cpp` (`resolve_shvi_hash`, stubbed `script_native_task` and pins); `core/src/native_registry.cpp` (joaat name index) | Facts only: how VISE resolves ScriptHook VI ids, and why weapon gifts are off under it |
+| `scripts/build-vise.ps1` (`vise.ini`) | `core/include/vise/core_config.hpp`, `core/src/core_config.cpp` | ViceMP's own settings file, keys and syntax from there |
+
 ## Bundled components (built from source; code unmodified)
 
 | Component | Licence | Source | How |
 |-----------|---------|--------|-----|
-| ScriptHook VI core (`ScriptHookVI.dll`, `shvi_crash.exe`) | GPL-3.0-or-later | [modpapi/scripthook-vi](https://github.com/modpapi/scripthook-vi) @ `013488cf5df54dd37fa4eea86fb6bb32750ad223` | `scripts/build-scripthook.ps1`; sample plugins and script runtimes not built into the bundle. The upstream repository and its account answered 404 on 2026-12-15: a release needs a public copy of this commit, named with `-Url` so `SOURCE.txt` points at it (GPL-3.0 §6) |
+| VISE core (`vise\vise_core.dll`) | MIT | [letilav0/VISE](https://github.com/letilav0/VISE) @ `e3be05ee3bf494edc08623b4a35f9392225013b2` | `scripts/build-vise.ps1`; its proxy, installer, menu and other plugins are not bundled. It credits ViceHook research (MIT, `docs/licenses/vicehook.txt`); licences shipped in `vise\licenses\` |
+| VISE build profile and native map (`vise\profiles\1.0.2.1.json`, `natives.1.0.2.1.json`) | MIT (VISE) | same commit, `profiles/` | Copied unchanged. The map's own `source` field names where its names come from (rage.tools vi-natives, SparkIV, openrage, VISE's RVA checks); `vise\SOURCE.txt` repeats it. The native names are strings from the game |
+| Dear ImGui (linked into VISE) | MIT | v1.91.6, pinned by SHA-256 in VISE's `core/CMakeLists.txt` | Fetched by its build; licence shipped in `vise\licenses\` |
 | mlua (`crates/scripting`) | MIT | crates.io `mlua` 0.11 | Rust bindings to Luau; a normal dependency, unmodified |
 | snow (`crates/secure`) | Apache-2.0 OR MIT | crates.io `snow` 0.10 | The Noise Protocol Framework (`Noise_NX_25519_ChaChaPoly_BLAKE2s`); a normal dependency, unmodified, built with only its ChaCha20-Poly1305, BLAKE2, Curve25519 and getrandom backends (RustCrypto `chacha20poly1305`, `blake2`, dalek `curve25519-dalek`) |
 | curve25519-dalek (`crates/secure`) | BSD-3-Clause | crates.io `curve25519-dalek` 4 | Derives a server's public key from its key file, as snow does; unmodified |
 | getrandom (`crates/secure`) | MIT OR Apache-2.0 | crates.io `getrandom` 0.3 | OS randomness for server keys, session indices and handshake tokens; unmodified |
 | Luau (built by mlua) | MIT | `luau-src`, through mlua | The scripting language and VM, compiled from source by mlua's build; unmodified |
 | serde_json (`crates/scripting`) | MIT OR Apache-2.0 | crates.io `serde_json` 1 | `vicemp.json` for scripts; a normal dependency, unmodified (it brings `itoa`, MIT OR Apache-2.0; `memchr`, Unlicense OR MIT; `zmij`, MIT) |
-| ScriptHook VI NativeDB (`shvi\natives\1794606036.json`) | CC BY 4.0 | same commit, `nativedb/` | Attribution: "GTA VI NativeDB from ScriptHook VI". **Modified by ViceMP**: the default table plus fourteen unchanged entries (`DOES_ENTITY_EXIST`, `SET_ENTITY_AS_MISSION_ENTITY`, `DELETE_PED`, `GET_ENTITY_HEADING`, `SET_ENTITY_HEADING`, `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`, and the getters `IS_PED_SHOOTING`, `IS_PED_IN_MELEE_COMBAT`, `IS_PED_RUNNING`, `IS_PED_SPRINTING`, `IS_PED_JUMPING`, `IS_PED_RELOADING`, and the weapon pair `VI_GIVE_ITEM_TO_PED_ASYNC`, `HAS_PED_GOT_WEAPON`) copied from `nativedb/db/1794606036/native_table_full.json` of the same commit by `scripts/build-scripthook.ps1`, as CC BY 4.0 requires noting; `shvi\SOURCE.txt` says so too. The native names are strings from the game; the licence grants nothing over them |
-| MinHook, Dear ImGui, Zydis, Zycore (linked into ScriptHook VI) | BSD-2-Clause, MIT, MIT, MIT | commits pinned in ScriptHook VI's `CMakeLists.txt` | Fetched by its build; licences shipped in `shvi\licenses\` |
 
-Not in git: the build output lives in `target\scripthook-vi\` and is copied into the portable
-folder. Anyone who ships the bundle must offer the source of the same commit (GPL-3.0 §6);
-`shvi\SOURCE.txt` names it. Builds are not bit-for-bit reproducible (two builds here differed in
-hash), so the hashes identify one build, not the source.
+Not in git: the build output lives in `target\vise\` and is copied into the portable folder;
+`vise\SOURCE.txt` names the source and commit. ScriptHook VI (GPL-3.0-or-later,
+`modpapi/scripthook-vi` @ `013488cf`) was bundled until 2026-12-15, when its repository and
+account went offline; ViceMP no longer builds or ships it. The `crates/scripthook` code above,
+re-expressed from its SDK, stays: VISE serves the same ABI.
 
 ## Facts taken from other projects (no code)
 

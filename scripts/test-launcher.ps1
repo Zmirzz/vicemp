@@ -120,13 +120,13 @@ try {
     $originalRepo = $repo
     $repo = $testRoot
     try {
-        foreach ($folder in 'scripts','target\release','target\scripthook-vi\bundle','game') {
+        foreach ($folder in 'scripts','target\release','target\vise\bundle\vise','game') {
             [void][IO.Directory]::CreateDirectory("$repo\$folder")
         }
         foreach ($ext in 'ps1','cmd') {
             Copy-Item -LiteralPath "$originalRepo\scripts\vodka-test.$ext" -Destination "$repo\scripts"
         }
-        foreach ($file in 'target\release\vicemp.dll','target\scripthook-vi\bundle\ScriptHookVI.dll','game\game_scarlett_master.exe') {
+        foreach ($file in 'target\release\vicemp.dll','target\release\vicemp_vise.dll','target\vise\bundle\vise\vise_core.dll','game\game_scarlett_master.exe') {
             [IO.File]::WriteAllText("$repo\$file",'')
         }
         $ui.Game.Text = "$repo\game"

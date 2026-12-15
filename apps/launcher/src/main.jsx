@@ -1083,7 +1083,7 @@ function App({ data }) {
             {Object.entries({
               game: tr("Game executable", "Executabilul jocului"),
               available: mode,
-              hook: "ScriptHook VI",
+              hook: "VISE",
               client: tr("Client plugin", "Modul client"),
               server: "Server",
             }).map(([k, t]) => (

@@ -229,7 +229,9 @@ Actions take effect right after the script returns. Each needs a permission (abo
   its log says whether the player has the weapon 5 s later. ScriptHook VI's trainer found that
   the game refuses some hashes at once. Players see a weapon only in their own hands: other games
   do not show what a player holds or does with it yet, though the damage it deals is synced.
-  Never run in the game through ViceMP yet.
+  Never run in the game through ViceMP yet. **Off under VISE**, ViceMP's script host since
+  2026-12-15: it lacks the native task this needs, so players' logs say once that their game
+  cannot give weapons, and nothing else happens (RESEARCH.md §9.1).
 - `vicemp.setWorld(id, world)`: puts the player in world `world` (0-65535; everyone starts in 0).
   Players see and can hurt only players in their own world; chat is shared.
 - `vicemp.setTime(hours, minutes)`: the time of day for everyone.

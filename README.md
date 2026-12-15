@@ -11,7 +11,10 @@ other move, and exchanged damage. Protocols 4 and 5 add encrypted sessions, comp
 snapshots, player pings and weapons from the server. Their networking is verified with simulated
 clients and UDP loopback. Two-machine in-game multiplayer, the current client in-game, weapons,
 and local client scripts under Vodka still need verification. The example gamemode `freeroam`
-(`server/resources/freeroam`) has been tested only with simulated players. See the [verification record](COMPATIBILITY.md#5-verification-record).
+(`server/resources/freeroam`) has been tested only with simulated players. Those game runs
+used ScriptHook VI as the script host; ViceMP now bundles VISE in its place (its repository went
+offline), and **nothing has run under VISE in game yet**. Under VISE, giving weapons is off: VISE
+does not provide the async native task it needs. See the [verification record](COMPATIBILITY.md#5-verification-record).
 
 ViceMP is an independent project. It ships no game files and does not connect to official services.
 
@@ -21,10 +24,10 @@ The Discover tab shows saved servers and your last launch. Use the sun or moon i
 to switch between After Hours (dark) and South Beach (light).
 
 Open `ViceMP.exe` in a writable local folder with WebView2 installed. The interface uses React and Rust. The standalone package includes
-the server, client and ScriptHook. Browse saved or LAN servers, sort by latency, use Quick join,
+the server, client and VISE (the script host). Browse saved or LAN servers, sort by latency, use Quick join,
 or host a local server. Setup includes a first-run wizard, graphics profiles, cache controls and optional HTTPS directory and signed launcher updates. Network hosting is opt-in. Activity shows recent launches and server lists.
 
-To package from source, prepare the [offline UI dependencies](docs/launcher.md#build-from-source), build ScriptHook with `scripts\build-scripthook.cmd` and run
+To package from source, prepare the [offline UI dependencies](docs/launcher.md#build-from-source), build VISE with `scripts\build-vise.cmd` and run
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-launcher.ps1`.
 The output is `target\standalone\ViceMP.exe`. See [setup and limitations](docs/launcher.md)
 for Vodka and LarpCity ZIP installation, PortWatch and dry runs. Neither launcher path

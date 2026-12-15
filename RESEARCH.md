@@ -246,6 +246,40 @@ Read 2026-12-13 in ScriptHook VI at `013488cf5df54dd37fa4eea86fb6bb32750ad223` a
   vehicles, frame generation) still work. Then a counting-only ViceMP plugin logs ticks per second
   and its thread id for 60 s.
 
+### 9.1 VISE in place of ScriptHook VI (2026-12-15)
+
+- **[fact]** On 2026-12-15 `github.com/modpapi/scripthook-vi` and the `modpapi` account answered
+  404 (anonymous and authenticated `gh`); ViceMP's CI could no longer clone the pinned commit, and
+  a GPL bundle needs its source offered. ViceMP switched to VISE (MIT, `letilav0/VISE`, pinned at
+  `e3be05ee3bf494edc08623b4a35f9392225013b2`).
+- **[fact]** VISE hosts ScriptHook VI plugins: an `.asi` in `<root>\plugins\` that exports
+  `shvi_plugin_load` gets an ABI 1.14 `shvi_api` table (`core/src/offline_plugin_manager.cpp:327`,
+  `compat/scripthookvi/`). Its header (`sdk/compat/shvi/shvi.h`) has every slot ViceMP reads at the
+  offset `crates/scripthook` expects: `native_exists` 152, pin and unpin 168 and 176,
+  `script_native_task` 232, `script_owner_tick` 248, `input_block` 256, `notify` 264, `ped_create`
+  288. Engine-hash ids use the same tag and resolve by the joaat of the bare or namespaced name
+  (`resolve_shvi_hash`; `core/src/native_registry.cpp:735-746`); every native the session calls is
+  in `profiles/natives.1.0.2.1.json` except `VI_GIVE_ITEM_TO_PED_ASYNC`.
+- **[fact]** Not everything is implemented: `script_native_task`, `script_task_is_completed`,
+  `script_object_pin` / `_unpin`, `script_function_call` and the two context calls return
+  `SHVI_E_UNSUPPORTED`; `world_get_all` too (`shvi_bridge.cpp:796-876, 980-1010`). ViceMP's
+  weapon gifts need the first four, so the capability is off under VISE. `ped_create` calls a
+  spawn native directly and ignores `timeout_ms` (`shvi_bridge.cpp:1070-1104`), unlike ScriptHook
+  VI, which loads the model and waits.
+- **[fact]** VISE's own installer puts `xinput1_4.dll` (a proxy) beside the runner. ViceMP does
+  not: `vise_core.dll` does nothing when loaded (`core_dll.cpp:6217`) until
+  `vise_core_bootstrap(root)` is called (`core/include/vise/core_runtime.h`), so ViceMP's loader
+  `vicemp_vise.dll`, loaded by Vodka from `portable\mods`, calls it with `portable\mods\vise`.
+  Outside the game (2026-12-15) VISE then read only that folder (`vise.ini`, profiles, 6,829
+  natives) and wrote only `vise.log` there.
+- **[fact]** By default VISE hooks `xgameruntime.dll` story-save blobs (`enable_save_blob`,
+  `core/include/vise/core_config.hpp`); ViceMP's `vise.ini` turns it off. No VISE source names
+  `look_pull` (RVA 0xE4E3D0) other than one document (`docs/architecture/gta6-scarlett-ecs-reference.md`).
+- **[assumption]** VISE's `docs/live-verification.md` lists Vodka as verified (through its proxy).
+  That is VISE's own record, not ViceMP's; nothing has run under VISE here yet. The first run must
+  repeat the §9 checks: `vise.log` shows the game image matched and a tick, `vicemp.log` shows the
+  plugin loaded and ticking, and Vodka's own features still work.
+
 ## 10. Remote players through ScriptHook VI (Phase 2 step 5, read only)
 
 Read 2026-12-13 in ScriptHook VI `013488cf5df54dd37fa4eea86fb6bb32750ad223`: `sdk/include/shvi/shvi.h`

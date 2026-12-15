@@ -450,7 +450,7 @@ fn work(op: &str, p: V) -> Result<V> {
             let detected = detect();
             let available = path.is_file() || (!city && active == "Original" && Path::new(field(&detected, "vodka")).is_file());
             Ok(
-                json!({"active":active,"choices":choices,"available":available,"game":Path::new(field(&p,"game")).join("game_scarlett_master.exe").is_file(),"server":root().join("target/release/vicemp-server.exe").is_file(),"client":root().join("target/release/vicemp.dll").is_file(),"hook":root().join("target/scripthook-vi/bundle/ScriptHookVI.dll").is_file()}),
+                json!({"active":active,"choices":choices,"available":available,"game":Path::new(field(&p,"game")).join("game_scarlett_master.exe").is_file(),"server":root().join("target/release/vicemp-server.exe").is_file(),"client":root().join("target/release/vicemp.dll").is_file(),"hook":root().join("target/vise/bundle/vise/vise_core.dll").is_file() && root().join("target/release/vicemp_vise.dll").is_file()}),
             )
         }
         "hardware" | "activate" | "install" | "tracker" => {

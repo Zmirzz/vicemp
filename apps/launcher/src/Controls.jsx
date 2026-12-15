@@ -65,7 +65,7 @@ export function Wizard({ p, patch, api, rt, hw, finish, tr, job }) {
   const checks = [
     [tr("Game", "Joc"), rt.game],
     [mode, rt.available],
-    ["ScriptHook VI", rt.hook],
+    ["VISE", rt.hook],
     ["Client", rt.client],
     ["Server", rt.server],
   ];
