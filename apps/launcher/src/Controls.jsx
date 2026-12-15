@@ -3,27 +3,24 @@ import { invoke } from "@tauri-apps/api/core";
 import { Minus, Square, X } from "lucide-react";
 import catalog from "./settings.json";
 export const win = (action) => invoke("window_action", { action });
-export function Title({ page, children, playing }) {
+export function Title({ children, playing }) {
   return (
     <header
       onMouseDown={(e) => {
         if (e.button === 0 && !e.target.closest("button")) win("drag");
       }}
     >
-      <span>{page}</span>
-      <div className="bar">
-        {children}
-        <div className="controls">
-          <button aria-label="Minimize" onClick={() => win("min")}>
-            <Minus />
-          </button>
-          <button aria-label="Maximize" onClick={() => win("max")}>
-            <Square />
-          </button>
-          <button aria-label="Close" onClick={() => win(playing ? "hide" : "close")}>
-            <X />
-          </button>
-        </div>
+      {children}
+      <div className="controls">
+        <button aria-label="Minimize" onClick={() => win("min")}>
+          <Minus />
+        </button>
+        <button aria-label="Maximize" onClick={() => win("max")}>
+          <Square />
+        </button>
+        <button aria-label="Close" onClick={() => win(playing ? "hide" : "close")}>
+          <X />
+        </button>
       </div>
     </header>
   );

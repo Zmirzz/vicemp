@@ -3,11 +3,6 @@ import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  House,
-  Globe,
-  Server,
-  SlidersHorizontal,
-  History,
   Star,
   RefreshCw,
   Copy,
@@ -16,12 +11,12 @@ import {
   Plus,
   Lock,
   Signal,
+  Radio,
   Trash2,
   FolderOpen,
   Search,
   Check,
   X,
-  Radio,
   Terminal,
   Download,
   ChevronRight,
@@ -29,7 +24,8 @@ import {
   Sun,
   Moon,
 } from "lucide-react";
-import Sky from "./Sky";
+import bay from "./bay.jpg";
+import ocean from "./ocean-drive.jpg";
 import GameSettings from "./GameSettings";
 import logo from "../../../docs/branding/icon.png";
 import "./main.css";
@@ -102,7 +98,7 @@ const ro = {
   "Join server?": "Te conectezi la server?",
 };
 const pages = ["Home", "Servers", "Host", "Setup", "Activity"];
-const icons = [House, Globe, Server, SlidersHorizontal, History];
+const accents = ["#6edbd4", "#cab3ff", "#fac666", "#ff957c"];
 const valid = (a) =>
   /^(?:[a-z0-9][a-z0-9.-]{0,252}|\[[a-f0-9:]+\]):\d{1,5}$/i.test(a) &&
   +a.split(":").pop() > 0 &&
@@ -115,11 +111,13 @@ const initial = {
   console: "series-s",
   servers: [entry(local)],
   history: [],
-  accent: "#ff957c",
+  accent: "theme",
   light: false,
 };
 function load(data) {
   const p = { ...initial, game: data.detected.game, ...data.profile };
+  if (!p.themeVersion && p.accent === "#ff957c") p.accent = "theme";
+  p.themeVersion = 1;
   p.servers = p.servers ?? [];
   p.history = p.history ?? [];
   return p;
@@ -527,33 +525,73 @@ function App({ data }) {
       msg(tr("Server started", "Server pornit"));
     }
   };
+  const last = p.history[0]?.Address;
+  const featured =
+    online.find((s) => s.Favorite && s.Address !== last) || online.find((s) => s.Address !== last);
+  const themeSwitch = (
+    <button
+      className="themeSwitch"
+      title={p.light ? "After Hours" : "South Beach"}
+      aria-label={p.light ? "After Hours" : "South Beach"}
+      onClick={() => patch({ light: !p.light })}
+    >
+      {p.light ? <Moon /> : <Sun />}
+    </button>
+  );
   const home = () => (
     <>
-      <section className="hero">
-        <Sky />
-        <div className="heroCopy">
-          <small>
-            {mode} &nbsp; / &nbsp;{" "}
-            {p.console === "series-s" ? "Series S" : p.console === "series-x" ? "Series X" : "Auto"}
-          </small>
-          <h1>
-            {t("Welcome back,")}
-            <br />
-            {p.player || "Player"}.
+      <section className="discover">
+        <div className="cover">
+          <img src={bay} alt="" />
+          <span className="stamp">
+            <Star fill="currentColor" size={14} />
+            {last ? t("Last launch") : tr("Discover", "Descoperă")}
+          </span>
+          <h1 title={last || undefined}>
+            {last ? (
+              live[last]?.name || last
+            ) : (
+              <>
+                ViceMP
+                <br />
+                {"Multiplayer"}
+              </>
+            )}
           </h1>
-          <div className="bar">
-            <button className="primary" onClick={() => go("Servers")}>
-              <Globe />
-              {t("Browse servers")}
-            </button>
-            <button className="glass" disabled={busy} onClick={() => job(() => refresh(true))}>
-              <Play />
-              {t("Quick join")}
-            </button>
-          </div>
         </div>
+        <button className="spotlight" onClick={() => (featured ? pick(featured.Address) : go("Host"))}>
+          <img src={ocean} alt="" />
+          <span>
+            {featured ? tr("In the spotlight", "În prim-plan") : tr("Play together", "Joacă în grup")}　↗
+          </span>
+          <strong>{featured ? live[featured.Address].name : t("Start a local session")}</strong>
+          <small>
+            {featured ? featured.Address : t("Host on this PC or invite players on your network.")}
+          </small>
+        </button>
       </section>
-      <div className="split">
+      <section className="launchbar bar">
+        <button className="primary" onClick={() => (last ? waiting(last) : go("Servers"))}>
+          <Play fill="currentColor" />
+          {t(last ? "Jump back in" : "Browse servers")}
+        </button>
+        {last && live[last]?.name ? (
+          <span>
+            {live[last].players} / {live[last].capacity} {t("players")}　·　{live[last].rtt_ms} ms
+          </span>
+        ) : (
+          <span>
+            {mode}　·　{p.console === "auto" ? "Auto" : p.console === "series-x" ? "Series X" : "Series S"}
+          </span>
+        )}
+        <button className="flat" disabled={busy} onClick={() => job(() => refresh(true))}>
+          {t("Quick join")}
+        </button>
+        <button className="flat" onClick={() => go("Servers")}>
+          {t("All servers")} <ArrowRight />
+        </button>
+      </section>
+      <div className="split dashboard">
         <section>
           <div className="heading">
             <h2>{t("My servers")}</h2>
@@ -564,33 +602,12 @@ function App({ data }) {
           </div>
           {list([...p.servers].sort((a, b) => Number(b.Favorite) - Number(a.Favorite)).slice(0, 5))}
           {!p.servers.length && <p>{tr("No saved addresses yet.", "Nicio adresă salvată.")}</p>}
-          <button className="flat accent" onClick={() => go("Servers")}>
-            {t("All servers")} <ArrowRight />
-          </button>
         </section>
         <section>
-          <h2>{t("Jump back in")}</h2>
-          {p.history[0] ? (
-            <article>
-              <small>
-                {t("Last launch")} · {p.history[0].Runtime}
-              </small>
-              <h3>{p.history[0].Address}</h3>
-              <p>{p.history[0].Date}</p>
-              <button onClick={() => waiting(p.history[0].Address)}>
-                {t("Reconnect")} <ArrowRight />
-              </button>
-            </article>
-          ) : (
-            <article>
-              <Radio />
-              <h3>{t("Start a local session")}</h3>
-              <p>{t("Host on this PC or invite players on your network.")}</p>
-              <button onClick={() => go("Host")}>
-                {t("Set up a host")} <ArrowRight />
-              </button>
-            </article>
-          )}
+          <div className="heading">
+            <h2>{t("Setup")}</h2>
+            <small>ViceMP · {data.version}</small>
+          </div>
           <button className="runtime" onClick={() => go("Setup")}>
             <Monitor />
             <span>
@@ -599,6 +616,11 @@ function App({ data }) {
             </span>
             <ChevronRight />
           </button>
+          <div className="bar totals">
+            <Signal />
+            {online.length} online <i />
+            {online.reduce((a, b) => a + live[b.Address].players, 0)} {t("players")}
+          </div>
         </section>
       </div>
     </>
@@ -969,11 +991,12 @@ function App({ data }) {
             )}
             <h3>{t("Appearance")}</h3>
             <div className="bar">
-              <button onClick={() => patch({ light: !p.light })}>
-                {p.light ? <Moon /> : <Sun />}
-                {p.light ? tr("Dark", "Întunecat") : tr("Light", "Luminos")}
+              {themeSwitch}
+              <button onClick={() => patch({ accent: "theme" })}>
+                {p.light ? "South Beach" : "After Hours"}
+                {p.accent === "theme" && <Check />}
               </button>
-              {["#ff957c", "#6edbd4", "#cab3ff", "#fac666"].map((color) => (
+              {accents.map((color) => (
                 <button
                   key={color}
                   title={color}
@@ -1293,46 +1316,34 @@ function App({ data }) {
     <div
       lang={p.lang || "en"}
       className={"shell " + (p.light ? "light" : "")}
-      style={{ "--accent": p.accent }}
+      style={accents.includes(p.accent) ? { "--accent": p.accent, "--ink": "#131930" } : undefined}
     >
-      <aside>
+      <Title playing={session?.running}>
         <div className="brand">
           <img width="38" height="38" src={logo} alt="" />
           ViceMP
         </div>
         <nav>
-          {pages.map((name, i) => {
-            const Icon = icons[i];
+          {pages.map((name) => {
             return (
               <button key={name} onClick={() => go(name)} className={name === page ? "active" : ""}>
-                <Icon />
-                {t(name)}
+                {name === "Home" ? tr("Discover", "Descoperă") : t(name)}
               </button>
             );
           })}
         </nav>
         <div className="spacer" />
+        {themeSwitch}
         <button className="profile" onClick={() => go("Setup")}>
           {p.avatar?.startsWith("data:image/jpeg;base64,") ? (
             <img src={p.avatar} width="36" height="36" style={{ borderRadius: "50%" }} />
           ) : (
             <b>{p.player.slice(0, 1).toUpperCase() || "?"}</b>
           )}
-          <span>
-            {p.player || "Player"}
-            <small>{mode}</small>
-          </span>
+          <span>{p.player || "Player"}</span>
         </button>
-        <small>ViceMP · {data.version}</small>
-      </aside>
+      </Title>
       <main>
-        <Title page={t(page)} playing={session?.running}>
-          <div className="bar">
-            <Signal className="mint" />
-            {online.length} online <i /> {online.reduce((a, b) => a + live[b.Address].players, 0)}{" "}
-            {t("players")}
-          </div>
-        </Title>
         {queued && (
           <p className="notice">
             {tr(
@@ -1474,6 +1485,16 @@ async function boot() {
         throw Error("Legacy profile or favorite missing");
       }
     }
+    for (const selector of [".cover img", ".spotlight img"]) {
+      if (!document.querySelector(selector)?.naturalWidth) throw Error("Missing artwork " + selector);
+    }
+    const shell = document.querySelector(".shell");
+    if (
+      getComputedStyle(shell).backgroundColor !==
+      (d.profile?.light ? "rgb(243, 245, 248)" : "rgb(16, 18, 34)")
+    )
+      throw Error("Incorrect theme");
+    if (document.querySelector("header").scrollWidth > shell.clientWidth) throw Error("Navigation overflow");
     for (const button of document.querySelectorAll("nav button")) {
       button.click();
       await new Promise((resolve) => setTimeout(resolve, 150));

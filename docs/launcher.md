@@ -17,6 +17,8 @@ repairs missing or changed files. Only one launcher can use a folder at once. Ke
 private. To update the launcher, close it and replace the EXE with a trusted local build.
 The profile and installed runtimes stay beside it. Old app caches are retained.
 
+Discover artwork is bundled locally from Unsplash ([bay](https://images.unsplash.com/photo-1535498730771-e735b998cd64), [Ocean Drive](https://images.unsplash.com/photo-1533106497176-45ae19e68ba2), [license](https://unsplash.com/license)).
+
 ### Build from source
 
 Build ScriptHook once with `scripts\build-scripthook.cmd` as described in
@@ -43,7 +45,7 @@ The frontend uses only local assets. No dependency download runs at launcher sta
 
 ### Home and setup
 
-Home shows saved servers and the last requested launch. Reconnect requires confirmation.
+Discover shows saved servers and the last requested launch. Use the sun or moon in the top bar to switch between After Hours (dark) and South Beach (light). The theme button under Appearance restores the palette after choosing a custom accent. Reconnect requires confirmation.
 Choose a local avatar, dark or light appearance and accent color in Setup. Romanian is
 available for the interface and setting labels. Raw diagnostics, upstream descriptions and INI values remain in English.
 Series S is the default. Choose Series X or follow the runtime configuration. Hardware

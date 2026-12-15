@@ -23,11 +23,14 @@ if ($process.ExitCode -ne 0 -or $result -notlike 'PASS:*Both portable dry runs p
 if ([IO.File]::ReadAllText("$portable\browser.json") -ne $profile) { throw 'Self-test modified player settings' }
 
 # Recovery must preserve the corrupt file and recover the real favorites from the backup.
-[IO.File]::WriteAllText("$portable\browser.backup.json",$profile)
+$lightProfile = $profile | ConvertFrom-Json
+$lightProfile | Add-Member -NotePropertyName light -NotePropertyValue $true
+$lightProfile | Add-Member -NotePropertyName lang -NotePropertyValue 'ro'
+[IO.File]::WriteAllText("$portable\browser.backup.json",($lightProfile | ConvertTo-Json -Depth 4))
 [IO.File]::WriteAllText("$portable\browser.json",'{broken')
 $recovery = Start-Process -FilePath "$dir\ViceMP.exe" -ArgumentList '--self-test' -WorkingDirectory $dir -WindowStyle Hidden -PassThru -Wait
 $restored = [IO.File]::ReadAllText("$portable\browser.json") | ConvertFrom-Json
 $archived = Get-ChildItem -LiteralPath $portable -Filter 'browser-*.corrupt'
-if ($recovery.ExitCode -ne 0 -or $restored.player -ne 'MigrationTest' -or !$restored.servers[0].Favorite -or
+if ($recovery.ExitCode -ne 0 -or $restored.player -ne 'MigrationTest' -or !$restored.light -or !$restored.servers[0].Favorite -or
     !$archived -or [IO.File]::ReadAllText($archived.FullName) -ne '{broken') { throw 'Corrupt profile recovery failed' }
 'PASS: Corrupt profile archived and backup restored.'
