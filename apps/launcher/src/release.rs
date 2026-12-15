@@ -194,8 +194,9 @@ mod tests {
         .env_remove("VMP_NEXT")
         .output()
         .unwrap();
-        assert!(!result.status.success());
-        assert!(String::from_utf8_lossy(&result.stderr).contains("Signed ViceMP build required"));
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "stdout: {}\nstderr: {stderr}", String::from_utf8_lossy(&result.stdout));
+        assert!(stderr.contains("Signed ViceMP build required"), "stderr: {stderr}");
     }
     #[test]
     fn directory_never_imports_trust() {
